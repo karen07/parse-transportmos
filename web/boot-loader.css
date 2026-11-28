@@ -119,6 +119,22 @@ body,
     max-width: 100%;
     text-align: center;
 }
+#boot-browser-warning {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: min(720px, calc(100% - 24px));
+    margin: 0 auto 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--boot-retry-border);
+    border-radius: 6px;
+    background: var(--boot-retry-bg);
+    color: var(--boot-retry-text);
+    font-size: 12px;
+    line-height: 1.35;
+}
+#boot-browser-warning[hidden] {
+    display: none;
+}
 .boot-blink {
     position: absolute;
     left: 100%;

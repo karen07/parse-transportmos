@@ -10,8 +10,6 @@ from pathlib import Path
 from .common import EARTH_RADIUS_M, SURFACE_MODES, OsmiumSimpleHandler, osmium, project
 from .transport import RAIL_AUDIT_TERMS, relevant_rail_audit_name
 from .walking import (
-    MOSKVORECHYE_PLATFORM_IDS,
-    allow_station_private_way,
     is_linear_station_walkway,
     is_walkable_way,
 )
@@ -545,67 +543,6 @@ def walk_weak_components(walking):
     return parent, counts
 
 
-def check_moskvorechye_connection(walking, stops):
-    """Report whether station platforms join nearby street stop components."""
-    rail = [stop for stop in stops if stop["id"] in MOSKVORECHYE_PLATFORM_IDS]
-    if len(rail) != 2:
-        print("[station] FAIL: two Moskvo-rechye platform nodes not found")
-        return False
-    parent, sizes = walk_weak_components(walking)
-    roots = []
-    for stop in rail:
-        node = stop.get("walk_node", -1)
-        root = int(parent[node]) if 0 <= node < len(parent) else None
-        roots.append(root)
-        print(
-            "[station] platform:",
-            stop["id"],
-            "component:",
-            root,
-            "nodes:",
-            sizes.get(root, 0),
-            flush=True,
-        )
-    street = []
-    for stop in stops:
-        if not (set(stop.get("modes", ())) & SURFACE_MODES):
-            continue
-        if (
-            min(
-                math.hypot(stop["x"] - target["x"], stop["y"] - target["y"])
-                for target in rail
-            )
-            > 700
-        ):
-            continue
-        node = stop.get("walk_node", -1)
-        if 0 <= node < len(parent):
-            root = int(parent[node])
-            street.append((stop, root))
-    reachable = [(stop, root) for stop, root in street if root in roots]
-    print(
-        "[station] nearby street stops:",
-        len(street),
-        "connected to platforms:",
-        len(reachable),
-        flush=True,
-    )
-    for stop, root in reachable[:6]:
-        print(
-            "[station]   reachable street stop:",
-            stop["id"],
-            stop.get("name"),
-            "component:",
-            root,
-            flush=True,
-        )
-    # This verifies weak graph connectivity. It does not verify public access
-    # rights, correct OSM topology or directed walking reachability.
-    ok = bool(reachable) and roots[0] == roots[1]
-    print("[station] CONNECTION", "PASS" if ok else "FAIL", flush=True)
-    return ok
-
-
 class LocalStationNodes(OsmiumSimpleHandler):
     """Read only local OSM node coordinates from the cached PBF."""
 
@@ -652,11 +589,10 @@ class LocalStationNodes(OsmiumSimpleHandler):
 class LocalStationWays(OsmiumSimpleHandler):
     """Collect nearby ways, including candidates rejected by walking filter."""
 
-    def __init__(self, local_nodes, coordinate_components, allow_private_ways=False):
+    def __init__(self, local_nodes, coordinate_components):
         super().__init__()
         self.nodes = local_nodes
         self.components = coordinate_components
-        self.allow_private_ways = allow_private_ways
         self.ways = []
         self.node_ways = defaultdict(list)
 
@@ -706,11 +642,7 @@ class LocalStationWays(OsmiumSimpleHandler):
             )
         ):
             return
-        accepted = (
-            is_walkable_way(tags)
-            or is_linear_station_walkway(tags, refs)
-            or allow_station_private_way(way.id, tags, self.allow_private_ways)
-        )
+        accepted = is_walkable_way(tags) or is_linear_station_walkway(tags, refs)
         components = sorted(
             {
                 component
@@ -730,9 +662,7 @@ class LocalStationWays(OsmiumSimpleHandler):
             self.node_ways[ref].append(len(self.ways) - 1)
 
 
-def local_station_access_diagnostic(
-    index, walking, source, name, radius, allow_private_station_ways=False
-):
+def local_station_access_diagnostic(index, walking, source, name, radius):
     """Find topological gaps and nearby raw OSM ways; never repair by proximity."""
     if osmium is None:
         raise RuntimeError("Install osmium for station diagnosis: pip install osmium")
@@ -804,7 +734,7 @@ def local_station_access_diagnostic(
     print("[access] Reading local OSM nodes and ways...", flush=True)
     nodes = LocalStationNodes(index["origin"], cx, cy, radius)
     nodes.apply_file(str(source))
-    ways = LocalStationWays(nodes, coordinate_components, allow_private_station_ways)
+    ways = LocalStationWays(nodes, coordinate_components)
     ways.apply_file(str(source))
     coordinate_to_ids = defaultdict(list)
     for ref, xy in nodes.coords.items():
@@ -1087,7 +1017,6 @@ def write_station_access_diagnostic(args, index, walking, source):
         source,
         args.diagnose_station,
         args.diagnose_radius,
-        allow_private_station_ways=args.allow_moskvorechye_private,
     )
     Path(args.diagnose_output).write_text(
         json.dumps(report, ensure_ascii=True, indent=2) + "\n", encoding="ascii"

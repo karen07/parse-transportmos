@@ -1,0 +1,65 @@
+# Essential development context
+
+## Identity and constraints
+
+Observed baseline: parse-transportmos 0.19.0, Python OSM compiler and static
+browser application (native JS modules, Leaflet, MapLibre, Canvas). OSM topology
+and estimated speeds/waits, not a timetable or verified public accessibility.
+The network is limited by the MKAD polygon plus configured buffer and walking
+catchments. See [architecture](../architecture.md) for component ownership.
+
+Required: preserve exact graph semantics when optimizing; prioritize downloaded
+bytes, visible wall time, warm/cold startup, browser memory and correctness,
+not Python build duration. Follow the architecture simplicity policy; user
+convenience is the objective, not maximum throughput or technical scores. No backend, build bundler or legacy data migration
+by default. The source-only release includes tests and small fixtures but not
+build/site output, downloaded data, caches or test artifacts. Follow
+[agent rules](../../AGENTS.md) for text and line-length constraints.
+
+## Critical contracts
+
+- [Graph](../graph-model.md): stop ID is an OSM object, not a station name.
+  Preserve ordered route runs, PTv2 roles, directed walking edges, actual
+  topology and separation of estimated links. Virtual station terminals are
+  endpoint-only; they cannot be traversed as street shortcuts. Do not invent
+  links or boarding points to suppress diagnostics.
+- [Routing](../routing.md): coordinate snapping is distinct from explicit stop
+  selection. Forward origin access, reverse destination access, bounded
+  RAPTOR with time/walking Pareto labels and boarded/ridden distinction.
+  Generation tokens reject cancelled work; commit complete rounds only.
+- [Binary](../binary-format.md): separate core and deferred geometry; typed
+  arrays, exact quantized weights, explicit terminal indexes and sparse
+  estimated transfer provenance. Python projection anchors own trusted route
+  geometry. No format migration; incompatible data requires a rebuild.
+- [Rendering](../rendering.md): presentation cannot change reachability.
+  Origin coverage starts independently; later tiers appear progressively in
+  geographic rings. Hidden layers do not block completion. Theme/language
+  changes preserve camera and selection. URL stores query state, not camera.
+- [Build operations](components/build-operations.md): distinguish input
+  snapshot hashes, intermediate cache keys and publication integrity checks; use the
+  current binary format for asset-only refresh. Local pinned libraries and
+  external map tiles are separate dependencies.
+
+## Entry points and verification
+
+`build-transport-map.py` -> `transport_map/cli.py#main` -> compiler stages ->
+`site_builder.py#build_html` -> `publication.py#write_manifest`.
+`web/page.html` -> `boot-loader.js` -> `routes-data-worker.js` and `routes.js`.
+The entry module owns UI state and the generation; reachability and coverage
+modules own computation, and the coverage renderer owns its own frame queue.
+Reusable routing modules do not depend on DOM. `.github/workflows/deploy.yml` tests and stages
+an already generated site; it does not compile all Moscow data in CI.
+
+Use `tests/run.sh fast` for offline regression and `tests/run.sh browser` for
+Docker Chromium. For graph changes rebuild with `--report-json build/audit.json`
+and compare identical OSM snapshots. See [validation](../validation.md) for
+scope and known test limitations. A source hash establishes freshness only,
+not correctness. See STATE for actual test results; Moscow and browser acceptance remain open.
+
+## Development lifecycle
+
+Use INDEX to retrieve task owners and dependencies. Distinguish required
+behavior from observed code, proposed changes and unresolved conflicts.
+Inspect implementation at the point of change; verify acceptance criteria;
+update the same owner, coverage and manifest through docs-sync. Preserve
+human-facing README. See [coverage](COVERAGE.md) for outstanding analysis.

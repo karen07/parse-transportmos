@@ -1,0 +1,37 @@
+# Transport map regression tests
+
+Run from the repository root:
+
+```sh
+tests/run.sh fast
+tests/run.sh browser
+tests/run.sh
+```
+
+Fast tests use Python unittest and Node.js 22. They test directed walking,
+terminal nodes, route geometry, RAPTOR labels, spatial rings, URL state,
+geometry retries, clean fixture compilation, asset refresh, publication
+integrity and the real worker decoder. Only the vendor download is replaced
+in the offline fixture. Browser tests use Docker and real pinned libraries.
+They compile their own fixture and run real Chromium against a local HTTP
+server and a deterministic local GeoJSON basemap. They do not need the full
+Moscow OSM extract. Logs and failure artifacts are stored under `.artifacts/`.
+The full published graph is decoded separately by the release workflow.
+See [validation](../docs/validation.md) for the authoritative contract.
+
+The fast suite includes independent differential RAPTOR and walking tests,
+structural decoder corruption tests and audit comparison tests. See the
+validation contract for exact coverage, audit comparison and benchmark commands.
+
+The OSM parser fixture exercises real extraction when pyosmium is installed.
+CI installs it in a separate environment and runs that test without skips.
+The obstacle index also has offline differential tests independent of pyosmium.
+
+For full-data startup timings, see `tests/benchmark-startup.mjs` and the
+command in the validation contract. No timing gate is enabled by default.
+
+Cache-contract tests exercise invalidation on changed content and recovery
+from damaged derived files without a real regional PBF. See validation.
+
+The fast suite exercises the production coverage wave with stubbed UI callbacks;
+see the validation contract for scope and limits.

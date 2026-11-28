@@ -1,8 +1,11 @@
 """Common for the Moscow transport map."""
 
+import gzip
 import hashlib
+import json
 import math
 import re
+import zlib
 from pathlib import Path
 
 try:
@@ -14,7 +17,7 @@ except ImportError:
 OsmiumSimpleHandler = osmium.SimpleHandler if osmium is not None else object
 
 
-PROJECT_VERSION = "0.17.3"
+PROJECT_VERSION = "0.19.0"
 
 
 def cache_implementation():
@@ -68,13 +71,7 @@ TRANSPORT_CACHE_NAME = "moscow-transport-osmlab.osm.pbf"
 PEDESTRIAN_CACHE_NAME = "moscow-pedestrian-osmlab.json.gz"
 
 
-PEDESTRIAN_TEST_CACHE_NAME = "moscow-pedestrian-osmlab-private-test.json.gz"
-
-
 TRANSFERS_CACHE_NAME = "moscow-walk-transfers-osmlab.json.gz"
-
-
-TRANSFERS_TEST_CACHE_NAME = "moscow-walk-transfers-osmlab-private-test.json.gz"
 
 
 SURFACE_MODES = {"bus", "tram", "trolleybus"}
@@ -142,16 +139,54 @@ def coord_distance_m(a, b):
     return EARTH_RADIUS_M * math.hypot(dx, dy)
 
 
-def stop_fingerprint(stops):
+def content_fingerprint(value):
+    """Hash deterministic JSON without materializing a second large graph string."""
     digest = hashlib.sha256()
-    for stop in stops:
-        digest.update(
-            (
-                f"{stop['id']}:{stop['lat']:.6f}:{stop['lon']:.6f}:"
-                f"{','.join(stop.get('modes', ()))};"
-            ).encode("ascii")
-        )
+    encoder = json.JSONEncoder(sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    buffer = []
+    size = 0
+    for chunk in encoder.iterencode(value):
+        buffer.append(chunk)
+        size += len(chunk)
+        if size >= 65536:
+            digest.update("".join(buffer).encode("ascii"))
+            buffer.clear()
+            size = 0
+    digest.update("".join(buffer).encode("ascii"))
     return digest.hexdigest()
+
+
+def stop_fingerprint(stops):
+    return content_fingerprint(stops)
+
+
+def read_graph_cache(path, metadata):
+    """A broken derived cache is a miss, not a fatal input error."""
+    try:
+        with gzip.open(path, "rt", encoding="ascii") as stream:
+            cached = json.load(stream)
+        if isinstance(cached, dict) and cached.get("metadata") == metadata:
+            payload = cached["payload"]
+            if cached.get("sha256") == content_fingerprint(payload):
+                return payload
+    except (OSError, EOFError, ValueError, KeyError, TypeError, zlib.error):
+        pass
+    return None
+
+
+def write_graph_cache(path, metadata, payload):
+    content = {
+        "metadata": metadata,
+        "payload": payload,
+        "sha256": content_fingerprint(payload),
+    }
+    temp = path.with_suffix(".tmp.gz")
+    try:
+        with gzip.open(temp, "wt", encoding="ascii", compresslevel=6) as stream:
+            json.dump(content, stream, ensure_ascii=True, separators=(",", ":"))
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 # Transport graph and spatial index

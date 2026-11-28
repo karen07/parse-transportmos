@@ -19,6 +19,13 @@ let bootMapStarted = false;
 let bootMapReady = false;
 let bootLeaving = false;
 
+// Advisory only: never change map startup based on browser identity.
+const bootUA = navigator.userAgent;
+const bootSafari =
+    /Version\/[\d.]+.*Safari\//.test(bootUA) &&
+    !/Chrome|Chromium|CriOS|FxiOS|Edg|OPR|OPiOS|DuckDuckGo|YaBrowser/i.test(bootUA);
+document.getElementById('boot-browser-warning').hidden = !bootSafari;
+
 function updateBootPreviewButton() {
     bootPreviewButton.dataset.i18n = bootPreview ? 'bootOpenMap' : 'bootStay';
     bootPreviewButton.textContent = transportI18n.t(bootPreviewButton.dataset.i18n);
@@ -364,7 +371,7 @@ function waitForBaseMapReady(layer, timeoutMs = 30000) {
         check(); // Cached map may be rendered already.
     });
 }
-function loadTransportData() {
+function loadTransportData(transportConfig) {
     bootPhase('FETCHING DATA', 'Starting download...');
     return new Promise((resolve, reject) => {
         const worker = new Worker(new URL(transportConfig.data_worker_file, document.baseURI));
@@ -395,6 +402,7 @@ function startMap() {
     if (bootMapStarted || bootPreview || !bootMainScript) return;
     bootMapStarted = true;
     const script = document.createElement('script');
+    script.type = 'module';
     script.src = bootMainScript;
     script.onerror = () => bootFailed(new Error('Could not load the map script'));
     document.body.appendChild(script);

@@ -22,8 +22,17 @@ from .common import (
 )
 
 
+def inactive_transport(tags):
+    return any(
+        tags.get(key) in {"yes", "true", "1"}
+        for key in ("disused", "abandoned", "construction", "proposed")
+    )
+
+
 def transport_mode(tags, route_type):
     """Classify public transport by OSM route type, not bus operator."""
+    if inactive_transport(tags):
+        return None
     network = (tags.get("network") or "").casefold()
     name = (tags.get("name") or "").casefold()
     ref = (tags.get("ref") or "").strip()
@@ -167,6 +176,8 @@ class TransportSelectionHandler(OsmiumSimpleHandler):
             self.writer.add_way(way)
 
     def relation(self, relation):
+        if inactive_transport(relation.tags):
+            return
         relation_type = relation.tags.get("type")
         if relation_type not in ("route", "route_master"):
             return
@@ -194,6 +205,8 @@ class RelationHandler(OsmiumSimpleHandler):
         self.masters = []
 
     def relation(self, relation):
+        if inactive_transport(relation.tags):
+            return
         relation_type = relation.tags.get("type")
 
         if relation_type == "route_master":
@@ -525,11 +538,16 @@ def merge_rail_station_members(route, objects):
                 )
                 if distance <= 180.0:
                     # PTv2 entry/exit restrictions must survive the pairing.
-                    suffix = ""
-                    for tail in ("_entry_only", "_exit_only"):
-                        if role.endswith(tail) or prior_role.endswith(tail):
-                            suffix = tail
-                            break
+                    restrictions = {
+                        tail
+                        for tail in ("_entry_only", "_exit_only", "_no_access")
+                        if role.endswith(tail) or prior_role.endswith(tail)
+                    }
+                    suffix = (
+                        "_no_access"
+                        if len(restrictions) > 1
+                        else next(iter(restrictions), "")
+                    )
                     chosen_key = key if kind == "platform" else prior_key
                     chosen_kind = "platform" if kind == "platform" else prior_kind
                     chosen_role = chosen_kind + suffix

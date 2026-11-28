@@ -10,9 +10,10 @@ from pathlib import Path
 from .area import clip_transport_features, load_mkad_region
 from .common import (
     MERGED_SOURCE_NAME,
-    PEDESTRIAN_CACHE_NAME,
-    PEDESTRIAN_TEST_CACHE_NAME,
+    MKAD_GEOJSON_CACHE_NAME,
+    MKAD_GEOJSON_URL,
     PROJECT_VERSION,
+    SOURCE_REGIONS,
     osmium,
 )
 from .diagnostics import (
@@ -23,14 +24,14 @@ from .diagnostics import (
     audit_paveletsky_corridor,
     audit_rail_stations,
     audit_station_walk_components,
-    check_moskvorechye_connection,
     rail_boarding_access_report,
     write_station_access_diagnostic,
 )
 from .osm_sources import build_cache, prepare_raw_source
 from .pedestrian import load_or_build_pedestrian
+from .publication import sha256_file, write_manifest
 from .site_builder import build_html, publish_boot_svg, render_page, write_atomic_bytes
-from .transfers import check_moskvorechye_transfers, load_or_build_walk_transfers
+from .transfers import load_or_build_walk_transfers
 from .transport import build_transport_data, inspect_route_ref
 from .transport_index import build_index
 from .walking import MAX_WALK_UI_MINUTES
@@ -91,16 +92,6 @@ def parse_args():
     parser.add_argument("--update", action="store_true")
     parser.add_argument("--rebuild", action="store_true")
     parser.add_argument("--rebuild-walking", action="store_true")
-    parser.add_argument(
-        "--allow-moskvorechye-private",
-        action="store_true",
-        help="TEST ONLY: allow 4 explicitly listed access=private station footways",
-    )
-    parser.add_argument(
-        "--check-moskvorechye-only",
-        action="store_true",
-        help="Check cached/rebuilt pedestrian connectivity; skip HTML/transfers",
-    )
     parser.add_argument(
         "--rebuild-transfers",
         action="store_true",
@@ -193,12 +184,6 @@ def parse_args():
         parser.error("--diagnose-radius must be between 100 and 2500")
     if args.diagnose_only and not args.diagnose_station:
         parser.error("--diagnose-only requires --diagnose-station")
-    if args.check_moskvorechye_only and args.diagnose_station:
-        parser.error("--check-moskvorechye-only conflicts with --diagnose-station")
-    if args.check_moskvorechye_only and args.walking_json:
-        parser.error("--check-moskvorechye-only requires original OSM input")
-    if args.allow_moskvorechye_private and args.walking_json:
-        parser.error("--allow-moskvorechye-private requires original OSM input")
     if args.update and args.rebuild:
         parser.error("--update and --rebuild cannot be used together")
     if args.input_geojson and not args.walking_json and not args.inspect_route_ref:
@@ -208,6 +193,67 @@ def parse_args():
     if args.input_geojson and args.diagnose_station:
         parser.error("--diagnose-station requires original OSM input")
     return args
+
+
+def write_build_manifest(args):
+    """Record exact input bytes and effective build options outside the site."""
+    import platform
+    from importlib.metadata import PackageNotFoundError, version
+
+    cache = Path(args.cache_dir)
+    if args.input_geojson:
+        inputs = [(args.input_geojson, "local fixture")]
+    else:
+        inputs = [(cache / (name + ".osm.pbf"), url) for name, url in SOURCE_REGIONS]
+    if args.walking_json:
+        inputs.append((args.walking_json, "local walking graph"))
+    if not args.no_mkad_clip:
+        boundary = args.mkad_geojson or cache / MKAD_GEOJSON_CACHE_NAME
+        inputs.append(
+            (boundary, MKAD_GEOJSON_URL if not args.mkad_geojson else "local")
+        )
+    try:
+        osmium_version = version("osmium")
+    except PackageNotFoundError:
+        osmium_version = None
+    manifest = {
+        "application": PROJECT_VERSION,
+        "python": platform.python_version(),
+        "osmium": osmium_version,
+        "inputs": [
+            {
+                "name": path.name,
+                "source": source,
+                "bytes": path.stat().st_size,
+                "sha256": sha256_file(path),
+            }
+            for path, source in inputs
+        ],
+        "options": {
+            key: getattr(args, key)
+            for key in (
+                "no_mkad_clip",
+                "mkad_buffer_km",
+                "walk_speed",
+                "walk_minutes",
+                "circle_opacity",
+                "grid_size",
+                "through_service_policy",
+                "infer_rail_stops",
+                "boot_zoom",
+            )
+        },
+        "generator": {
+            p.name: sha256_file(p) for p in sorted(Path(__file__).parent.glob("*.py"))
+        },
+        "site_manifest_sha256": sha256_file(
+            Path(args.output).parent / "site-manifest.json"
+        ),
+    }
+    write_atomic_bytes(
+        cache / "build-manifest.json",
+        (json.dumps(manifest, indent=2, ensure_ascii=True) + "\n").encode("ascii"),
+    )
 
 
 def main():
@@ -273,17 +319,12 @@ def main():
             cache_dir=Path(args.cache_dir),
         )
         write_atomic_bytes(output, html.encode("utf-8"))
+        write_manifest(output, write_atomic_bytes)
         print(
             "[build] Web assets refreshed; transport graph content preserved",
             flush=True,
         )
         return
-    if args.allow_moskvorechye_private:
-        print(
-            "[station] EXPERIMENTAL: 4 access=private ways allowed for testing",
-            flush=True,
-        )
-        print("[station] This does NOT establish public access rights.", flush=True)
     if args.circle_opacity is None:
         args.circle_opacity = 75.0
     render_page(args.output, args.walk_minutes, args.walk_speed, args.circle_opacity)
@@ -360,7 +401,6 @@ def main():
             index,
             MAX_WALK_UI_MINUTES * args.walk_speed,
             rebuild=(args.update or args.rebuild_walking),
-            allow_private_station_ways=args.allow_moskvorechye_private,
         )
     if not walking.get("nodes") or not walking.get("edges"):
         raise RuntimeError("Pedestrian graph is empty")
@@ -375,24 +415,26 @@ def main():
             raise ValueError("Pedestrian graph contains an invalid edge weight")
         if flag not in (0, 1, 2, 3, 5, 11, 12, 13):
             raise ValueError("Pedestrian graph contains an invalid edge flag")
+    terminals = walking.get("terminal_nodes", [])
+    stop_nodes = {stop.get("walk_node", -1) for stop in index["stops"]}
+    if len(set(terminals)) != len(terminals) or any(
+        not isinstance(node, int)
+        or not 0 <= node < node_count
+        or node not in stop_nodes
+        for node in terminals
+    ):
+        raise ValueError("Pedestrian graph contains an invalid station terminal")
+    set_terminals = set(terminals)
+    for a, b, _, flag in walking["edges"]:
+        if (a in set_terminals or b in set_terminals) and (
+            flag not in (11, 12, 13) or a in set_terminals and b in set_terminals
+        ):
+            raise ValueError("Invalid station terminal connector")
     for stop in index["stops"]:
         if not -1 <= stop.get("walk_node", -1) < node_count:
             raise ValueError("Pedestrian graph contains an invalid stop node")
     index["walking"] = walking
     step_done("graph validation", phase_started)
-    if args.allow_moskvorechye_private or args.check_moskvorechye_only:
-        station_ok = check_moskvorechye_connection(walking, index["stops"])
-        if not station_ok:
-            print(
-                "[station] The four private ways alone have NOT fixed access.",
-                flush=True,
-            )
-            print(
-                "[station] Inspect station-access.geojson before adding links.",
-                flush=True,
-            )
-        if args.check_moskvorechye_only:
-            raise SystemExit(0 if station_ok else 2)
     if args.audit_rail_access:
         phase_started = time.monotonic()
         print("[build] START all rail-station access audit", flush=True)
@@ -417,15 +459,8 @@ def main():
             return
     phase_started = time.monotonic()
     print("[build] START walking transfers or cache", flush=True)
-    walking_file = (
-        PEDESTRIAN_TEST_CACHE_NAME
-        if args.allow_moskvorechye_private
-        else PEDESTRIAN_CACHE_NAME
-    )
-    walk_source = args.walking_json or (Path(args.cache_dir) / walking_file)
     index["walk_transfers"] = load_or_build_walk_transfers(
         Path(args.cache_dir),
-        walk_source,
         walking,
         index["stops"],
         MAX_WALK_UI_MINUTES * args.walk_speed,
@@ -435,11 +470,8 @@ def main():
             or args.update
             or args.rebuild
         ),
-        allow_private_station_ways=args.allow_moskvorechye_private,
     )
     step_done("walking transfers or cache", phase_started)
-    if args.allow_moskvorechye_private:
-        check_moskvorechye_transfers(index["walk_transfers"], index["stops"])
     phase_started = time.monotonic()
     print("[build] START statistics and audit", flush=True)
     walk_connected = sum(s.get("walk_node", -1) >= 0 for s in index["stops"])
@@ -465,6 +497,10 @@ def main():
     report["rail_station_audit"] = audit_rail_stations(index, feature_collection)
     report["rail_boarding_access"] = rail_boarding_access_report(index["stops"])
     report["platform_link_audit"] = walking.get("platform_link_audit", {})
+    report["inferred_link_obstacle_rejections"] = walking.get(
+        "inferred_link_obstacle_rejections", {}
+    )
+    report["estimated_transfer_arcs"] = len(index["walk_transfers"]["estimated_arcs"])
     report["rail_access_quality"] = walking.get("rail_access_quality", {})
     report["rail_directed_access"] = walking.get("rail_directed_access", {})
     geometry_edges = [
@@ -517,6 +553,7 @@ def main():
         "edges": len(walking["edges"]),
         "connected_stops": walk_connected,
         "disconnected_stops": len(index["stops"]) - walk_connected,
+        "attachment_issues": walking.get("stop_attachment_issues", {}),
         "sample_unconnected_stops": [
             {
                 "id": s["id"],
@@ -588,6 +625,8 @@ def main():
     phase_started = time.monotonic()
     print("[build] START HTML file write", flush=True)
     write_atomic_bytes(Path(args.output), html.encode("utf-8"))
+    write_manifest(Path(args.output), write_atomic_bytes)
+    write_build_manifest(args)
     step_done("HTML file write", phase_started)
     print(f"wrote: {Path(args.output).resolve()}")
     print("[build] FINAL TIMINGS (seconds)", flush=True)

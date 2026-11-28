@@ -3,89 +3,178 @@
 import math
 from collections import defaultdict
 
-from .common import SURFACE_MODES, coord_distance_m, project
-from .transport import station_route_position
+from .common import EARTH_RADIUS_M, SURFACE_MODES, coord_distance_m, project
 
 
 def conservative_geometry_edge_lengths(
-    geometry, direction_stops, stops, mode, reasons=None
+    geometry, direction_stops, stops, mode, reasons=None, anchors=None
 ):
-    """Use mapped route distances only where projection is unambiguous enough.
+    """Measure ordered geometry; recover plausible surface-route projections.
 
-    Stop-to-stop geometry is accepted only with close snaps, forward order,
-    coherent constituent OSM ways, and plausible length versus the chord.
-    Rejected edges retain the original modal circuity estimate in the UI.
+    All candidates share one cumulative length axis. A bounded dynamic program
+    can recover a rejected edge on a loop, but cannot invalidate or materially
+    change an already accepted edge. No missing route stops are invented.
     """
     count = max(0, len(direction_stops) - 1)
-    rejected = [None] * count
     if not geometry or count == 0:
         if reasons is not None:
             reasons.extend(["missing_geometry"] * count)
-        return rejected
+        if anchors is not None:
+            anchors.extend([None] * len(direction_stops))
+        return [None] * count
     kind = geometry.get("type")
     if kind not in ("LineString", "MultiLineString"):
         if reasons is not None:
             reasons.extend(["unsupported_geometry"] * count)
-        return rejected
+        if anchors is not None:
+            anchors.extend([None] * len(direction_stops))
+        return [None] * count
     lines = (
         [geometry["coordinates"]] if kind == "LineString" else geometry["coordinates"]
     )
-    # Build cumulative interval boundaries for discontinuous member ways.
-    breaks = []
+    segments = []
     offset = 0.0
+    component = 0
     previous = None
-    for line in lines:
+    scale_y = EARTH_RADIUS_M * math.pi / 180.0
+    for line_index, line in enumerate(lines):
         if len(line) < 2:
             continue
-        if previous is not None:
-            if coord_distance_m(previous, line[0]) > 80.0:
-                breaks.append(offset)
-        for a, b in zip(line, line[1:]):
-            offset += coord_distance_m(a, b)
+        if previous is not None and coord_distance_m(previous, line[0]) > 80.0:
+            component += 1
+        for segment_index, (a, b) in enumerate(zip(line, line[1:])):
+            scale_x = scale_y * math.cos(math.radians((a[1] + b[1]) / 2.0))
+            dx = (b[0] - a[0]) * scale_x
+            dy = (b[1] - a[1]) * scale_y
+            length = math.hypot(dx, dy)
+            if length > 0.0:
+                segments.append(
+                    (
+                        a,
+                        scale_x,
+                        dx,
+                        dy,
+                        length,
+                        offset,
+                        component,
+                        line_index,
+                        segment_index,
+                    )
+                )
+                offset += length
         previous = line[-1]
     max_snap = 100.0 if mode in SURFACE_MODES else 150.0
-    located = []
-    for stop_index in direction_stops:
-        stop = stops[stop_index]
-        located.append(station_route_position(stop["lon"], stop["lat"], geometry))
-    accepted = []
+    coordinates = [(stops[i]["lon"], stops[i]["lat"]) for i in direction_stops]
+    chords = [coord_distance_m(a, b) for a, b in zip(coordinates, coordinates[1:])]
 
-    def reject(reason):
-        accepted.append(None)
-        if reasons is not None:
-            reasons.append(reason)
+    def projections(point):
+        lon, lat = point
+        best = (float("inf"), 0.0, -1, -1, -1, 0)
+        nearby = []
+        for a, scale_x, dx, dy, length, offset, component, line, segment in segments:
+            px = (lon - a[0]) * scale_x
+            py = (lat - a[1]) * scale_y
+            t = max(0.0, min(1.0, (px * dx + py * dy) / (length * length)))
+            snap = math.hypot(px - t * dx, py - t * dy)
+            if snap < best[0] or snap <= max_snap:
+                item = (
+                    snap,
+                    offset + t * length,
+                    component,
+                    line,
+                    segment,
+                    round(t * 1000000),
+                )
+                if snap < best[0]:
+                    best = item
+                if snap <= max_snap:
+                    nearby.append(item)
+        options = [best]
+        for candidate in sorted(nearby):
+            if candidate[0] > best[0] + 15.0 or len(options) >= 12:
+                break
+            if any(
+                candidate[2] == old[2] and abs(candidate[1] - old[1]) < 10.0
+                for old in options
+            ):
+                continue
+            options.append(candidate)
+        return options
 
-    for i in range(count):
-        left_snap, left_pos = located[i]
-        right_snap, right_pos = located[i + 1]
+    def check(i, left, right):
+        left_snap, left_pos, left_component = left[:3]
+        right_snap, right_pos, right_component = right[:3]
         if left_snap > max_snap or right_snap > max_snap:
-            reject("stop_off_geometry")
-            continue
+            return None, "stop_off_geometry"
         distance = right_pos - left_pos
         if distance <= 0:
-            reject("non_forward_projection")
-            continue
-        if any(left_pos < b < right_pos for b in breaks):
-            reject("geometry_gap")
-            continue
-        start = stops[direction_stops[i]]
-        end = stops[direction_stops[i + 1]]
-        straight = coord_distance_m(
-            (start["lon"], start["lat"]), (end["lon"], end["lat"])
-        )
+            return None, "non_forward_projection"
+        if left_component != right_component:
+            return None, "geometry_gap"
+        straight = chords[i]
         if straight < 25.0:
-            reject("close_stops")
-            continue
+            return None, "close_stops"
         if distance < straight * 0.98:
-            reject("shorter_than_chord")
-            continue
+            return None, "shorter_than_chord"
         if distance > max(straight * 4.0, straight + 300.0):
-            reject("excessive_detour")
-            continue
-        accepted.append(round(distance, 1))
-        if reasons is not None:
-            reasons.append(None)
-    return accepted
+            return None, "excessive_detour"
+        return round(distance, 1), None
+
+    options = [projections(point) for point in coordinates]
+    baseline = [
+        check(i, left[0], right[0])
+        for i, (left, right) in enumerate(zip(options, options[1:]))
+    ]
+    chosen = baseline
+    located = [items[0] for items in options]
+    if mode in SURFACE_MODES and any(
+        reason in ("non_forward_projection", "excessive_detour", "shorter_than_chord")
+        for _, reason in baseline
+    ):
+        # Cost is (rejected edges, extra snap distance). Preserve all previously
+        # accepted lengths within 5% or 10 m; the baseline is always feasible.
+        costs = [(0, item[0] - options[0][0][0]) for item in options[0]]
+        if not math.isfinite(options[0][0][0]):
+            costs = [(0, 0.0)]
+        parents = []
+        for i, (left, right) in enumerate(zip(options, options[1:])):
+            next_costs = []
+            previous = []
+            old_length = baseline[i][0]
+            for item in right:
+                extra = item[0] - right[0][0] if math.isfinite(item[0]) else 0.0
+                best = (float("inf"), float("inf"))
+                parent = -1
+                for j, prior in enumerate(left):
+                    length, _ = check(i, prior, item)
+                    if old_length is not None and (
+                        length is None
+                        or abs(length - old_length) > max(10.0, old_length * 0.05)
+                    ):
+                        continue
+                    score = (costs[j][0] + int(length is None), costs[j][1] + extra)
+                    if score < best:
+                        best, parent = score, j
+                next_costs.append(best)
+                previous.append(parent)
+            costs = next_costs
+            parents.append(previous)
+        end = min(range(len(costs)), key=costs.__getitem__)
+        if costs[end][0] < sum(length is None for length, _ in baseline):
+            indices = [end]
+            for previous in reversed(parents):
+                indices.append(previous[indices[-1]])
+            indices.reverse()
+            located = [items[j] for items, j in zip(options, indices)]
+            chosen = [
+                check(i, left, right)
+                for i, (left, right) in enumerate(zip(located, located[1:]))
+            ]
+    if reasons is not None:
+        reasons.extend(reason for _, reason in chosen)
+    if anchors is not None:
+        anchors.extend(list(item[3:]) if item[3] >= 0 else None for item in located)
+    return [length for length, _ in chosen]
 
 
 def pair_surface_route_directions(features, stop_index, stops):
@@ -318,12 +407,14 @@ def build_index(data_json, grid_size):
 
         mapped_edge_meters = [None] * (len(direction_stops) - 1)
         reasons = []
+        anchors = []
         if props.get("geometry_source") == "osm_ways":
             mapped_edge_meters = conservative_geometry_edge_lengths(
-                geometry, direction_stops, stops, route["mode"], reasons
+                geometry, direction_stops, stops, route["mode"], reasons, anchors
             )
         else:
             reasons = ["no_mapped_geometry"] * len(mapped_edge_meters)
+            anchors = [None] * len(direction_stops)
         for pos, reason in enumerate(reasons):
             if reason is not None:
                 geometry_audit.append(
@@ -359,6 +450,7 @@ def build_index(data_json, grid_size):
                 "stop_roles": direction_stop_roles,
                 "edge_meters": mapped_edge_meters,
                 "geometry": geometry,
+                "geometry_anchors": anchors,
             }
         )
 

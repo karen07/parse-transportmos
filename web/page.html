@@ -11,36 +11,28 @@
             /* @@LANGUAGE_JS@@ */
             /* @@BOOT_THEME_JS@@ */
         </script>
-        <link rel="icon" type="image/x-icon" href="favicon.ico?v=@@VERSION@@" />
-        <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=@@VERSION@@" />
-        <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg?v=@@VERSION@@" />
-        <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=@@VERSION@@" />
+        <link rel="icon" type="image/x-icon" href="favicon.ico" />
+        <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+        <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg" />
+        <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
 
         <!-- First paint uses inline critical CSS and a local SVG. -->
         <style>
             /* @@BOOT_CSS@@ */
         </style>
         <!-- Noncritical app styles cannot block first paint of the loader. -->
+        <link rel="preload" as="style" href="vendor/leaflet/leaflet.css" data-activate-stylesheet />
         <link
             rel="preload"
             as="style"
-            href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+            href="vendor/maplibre/maplibre-gl.css"
             data-activate-stylesheet
         />
-        <link
-            rel="preload"
-            as="style"
-            href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
-            data-activate-stylesheet
-        />
-        <link rel="preload" as="style" href="@@PAGE_CSS@@?v=@@VERSION@@" data-activate-stylesheet />
+        <link rel="preload" as="style" href="@@PAGE_CSS@@" data-activate-stylesheet />
         <noscript>
-            <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-            <link
-                rel="stylesheet"
-                href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
-            />
-            <link rel="stylesheet" href="@@PAGE_CSS@@?v=@@VERSION@@" />
+            <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+            <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css" />
+            <link rel="stylesheet" href="@@PAGE_CSS@@" />
         </noscript>
         <meta name="transport-config" content="@@CONFIG_JSON@@" />
     </head>
@@ -94,11 +86,14 @@
                 </div>
                 <div data-i18n="bootEyebrow" class="boot-eyebrow">@@I18N:bootEyebrow@@</div>
                 <h1 data-i18n="bootTitle">@@I18N:bootTitle@@<span class="boot-blink">_</span></h1>
+                <p id="boot-browser-warning" data-i18n="bootBrowserWarning" hidden>
+                    @@I18N:bootBrowserWarning@@
+                </p>
                 <div class="boot-network-space">
                     <div id="boot-network-shell" aria-hidden="true">
                         <img
                             id="boot-roads"
-                            src="moscow-major-roads.svg?v=@@VERSION@@"
+                            src="moscow-major-roads.svg"
                             alt=""
                             fetchpriority="high"
                         />
@@ -542,11 +537,7 @@
             </div>
         </div>
 
-        <script src="i18n.js?v=@@VERSION@@" defer></script>
-        <script
-            src="boot-loader.js?v=@@VERSION@@"
-            data-map-script="@@PAGE_JS@@?v=@@VERSION@@"
-            defer
-        ></script>
+        <script src="i18n.js" defer></script>
+        <script src="boot-loader.js" data-map-script="@@PAGE_JS@@" defer></script>
     </body>
 </html>

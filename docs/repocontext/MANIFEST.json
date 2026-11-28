@@ -1,0 +1,516 @@
+{
+    "schema_version": 1,
+    "project_id": "parse-transportmos",
+    "application_version": "0.19.0",
+    "content_language": "en",
+    "scope": {
+        "baseline_archive": "parse-transportmos-source-v0.19.0.tar.gz",
+        "excluded": [
+            "generated build/site",
+            "caches",
+            "vendor packages",
+            "git objects",
+            "static icons and license semantic review"
+        ],
+        "hash_scope": "all source archive paths outside docs/repocontext; pack documents hashed separately"
+    },
+    "fingerprint_sha256": "0379e5cd26d13b9d14f01b44eb4596282052716a27255b5f90d2eb8ff38f599c",
+    "fingerprint_method": "SHA-256 of sorted UTF-8 path + NUL + lowercase SHA-256 hex + LF records",
+    "source_hashes": {
+        ".github/workflows/deploy.yml": "933e87d28cc0e3ec117f8e015e9005ef75b060e53ede99f10c3c73f96d9a30b8",
+        ".github/workflows/test.yml": "c1c036e323f968c13cd25e03a6ce19d3a6e206edcd72c072317cbe5cc1154424",
+        ".gitignore": "8a2e1e1a1bda459fb825c1a5cb875f5b1fca293e9fb75998ffa959b1e8fab565",
+        "AGENTS.md": "532bf43b4fca08c5ecb2b26efd6aa80d03e001badff9a6044c4fa8b374075519",
+        "LICENSE": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
+        "README.md": "176e748ea5271f5a4d87c4d6c1925006128c84f942a6b4c0c7bfacbf62389904",
+        "assets/apple-touch-icon.png": "cc8e5d63986752de984e9cae7d8124085dfe60abf1cee7272705c323c7dab964",
+        "assets/favicon-32.png": "9a22ba4fbfe38c455ad2e072e1af4678f77ed250957294e4024f5ca3c1a2e7ff",
+        "assets/favicon.ico": "696233468d3e7a8a4000d147e092569ed9486e936c72c3a452a59f4c2538915f",
+        "assets/favicon.svg": "59474ca60924f7f7ab0948b25ff3a11dacdb799330ea1c01b622d5a15777fabf",
+        "build-transport-map.py": "48865f7d870fc898c6e6465943191bfd624f64607ffe7ef4beadd199634d9ee3",
+        "docs/architecture.md": "3b2ddaf62d9fb705b341c1c3de86baa7252634f8d731989796c21bc1a525ea23",
+        "docs/binary-format.md": "67d1ac91b503a724797b63fcf2991c7a852cc21255b34ecdfbc45b0ed95dc5b8",
+        "docs/graph-model.md": "eae08cc747b0225438c3a4435289d5141967557c3ddfc8bbf5a7ffba68a94b91",
+        "docs/rendering.md": "107459bdce633cd4791374d0c5da068881e77c966d27ad6dae34d3745ed517bb",
+        "docs/routing.md": "348c453046db9fc5d4046beba358d579f814cdec310d51889b52fcbe62977814",
+        "docs/validation.md": "28d75db5862ace78d62cd0bc034ac2ec5fbd859ada57a5c735e672a237f2a683",
+        "tests/Dockerfile.browser": "c0068908f6a6dd57fc232f5ddce6da895c922348e5f3a32a0026ab8f6eace4c0",
+        "tests/README.md": "f5c50ab959f9a29bcb1efcc4cc1c3ed7bdfccd48011842dbddb11fc62d3ca961",
+        "tests/audit-compare.py": "b99602bc63f3efbfa3de295abe1e643fed7ee44e146c5afbe90ac41bd903c210",
+        "tests/benchmark-startup.mjs": "444e7024158c109e6daf6daebc8900e3568b0c8584eaae1cc9cf65ade41e58d6",
+        "tests/benchmark.mjs": "390959f1e3f77f08110122d763f5491bd61f53e042c23266be6a6b550c22374e",
+        "tests/browser.py": "139a6494f620f2789701001dc9c623e701f71397f7ec92c539e018d4d9b75e1b",
+        "tests/build-fixture.py": "0b2549380eaf75ad861254291195966c28b57d62fc8053286569bd3b8e59b7f9",
+        "tests/check-source.py": "d0d868e5c49c55d5432eb332d73f8ab760c39ed93c0026de29c9292ec084e252",
+        "tests/client-flow.mjs": "29659a5a29fbf64297a2a6ee116af20a9fa8821746dd4c7524e10f784c6ddf99",
+        "tests/coverage-wave.mjs": "a113cf275bd404562ffdf32f001c0906f81ec84249e4714e1f0062936d711d47",
+        "tests/fixtures/osm-quality.osm": "ae2b45891b0ce0ffdde4ee760f7a163815ab7be3b4442c6cc8a65c8f5472a92a",
+        "tests/fixtures/routes.json": "9af78b8c90264d11affd61fdc91fe688d056c7bb76ef620443dd7c38a7486b2a",
+        "tests/fixtures/walking.json": "d196dd627405dbc8159f6ef309e1e4e4389869e39e84087d000a2b850fd5a335",
+        "tests/model.mjs": "8c6e1534e0bc6f5982dd305970eee2f9e6e9eef333a9aebef92fdf2032c9f3de",
+        "tests/raptor-driver.mjs": "572d35883f90ea304d8f6b76d07f8a54f15b58cde28232534023be61d32afe7a",
+        "tests/run.sh": "d871d853c16d8a5e2af0ecd11e0741385c06361b40371777a219d7e9bdc6ae0a",
+        "tests/test_audit_compare.py": "dbf298200662f539374192c8bce7c5208b15c6a93dedc318909889f568ef1541",
+        "tests/test_cache_contract.py": "f9fd474621ade9a8bed6dd08803c1c3e35d3e53e1a1de18dbda808cee6918de9",
+        "tests/test_differential.py": "dd24f005decbefe21855594a37114c0361597b332cec42b5d3eaa9d03da90205",
+        "tests/test_model.py": "0ca8333c534d34aaa996046a3921a33adfede26db04c36d921d3ca691d343a1f",
+        "tests/test_osm_parser.py": "c922fb7296b73760bf8044d4e5432c62d1af7af560686d68a6ae01e1c1cfdbe2",
+        "tests/test_osm_quality.py": "a5c596966472f3e24e443b27c6cf0130e0dfe975e84430d8de85eca0099c2715",
+        "tests/validate-site.cjs": "ec8b8ee7285113cd969e26f5ca01654acbe3bfd008a68027d6514351883c267e",
+        "tests/walking-property.mjs": "150e35fca9c3fdf3a29b3f28716d95b1890bcccc9e71239ef17c2cd4e4c63584",
+        "transport_map/__init__.py": "5903ef11e7f6eb035295675cb909e2c949fef040cc67e7e02b88d771b7b82bec",
+        "transport_map/area.py": "49458e5d0cc48fc26cd64ccd7d0a5c879ba5de5b2d0723a90121f6989d02492f",
+        "transport_map/boot_svg.py": "ab261e6791c0b93ea5c5a7f669ab6e89f4c60a043c6dc122f0fbfe29ead39387",
+        "transport_map/cli.py": "df7939dc6c069324139f38cef4e1aa233557d4ee71ad5d173b06a87f479c9be6",
+        "transport_map/common.py": "577a324f793e3ead7b4d8dc4f6458304f381c2f590239b54b6977ccc1bb2e428",
+        "transport_map/diagnostics.py": "c3a356d56b66d1994857bdba777119f2e23ec3cf55626e89f95688dca20b2e82",
+        "transport_map/i18n.py": "05e0b95286091bec9c98c5d88c5dfc577e6d7cc4a22764de5d2450774676d94e",
+        "transport_map/major_roads.py": "c51c3dce6c1780fa543b4f13db14b7014c851661282cdb1ad40b599907eaf5ef",
+        "transport_map/osm_sources.py": "3d63013899d167ab220092c1a0bc2b9432dcf09231d09a40d68b77c33f7d23bd",
+        "transport_map/pedestrian.py": "095be73a69c7ab118e8ec82b3c84c255cb34b2f7216c1351b9a8236ff313878a",
+        "transport_map/publication.py": "605692b5d95190bddf415091de8894c7f0b4b1ef150413243deb9f148000f4a1",
+        "transport_map/site_builder.py": "bf6da8723e9a84473fa3627f20b881fa626338eb55c63f58e6e6098932f550a4",
+        "transport_map/station_access.py": "1910bf2691478d58a8f2a2a1a41dd1365949d74b3a499a8a6ee1f59880a634af",
+        "transport_map/station_osm.py": "126b06ed5b766c26cfff3dfb819864ba811c12f0df9955ca4e30b6ff08acbdbf",
+        "transport_map/transfers.py": "0f2dc1220ac3012fbd98bc19da462b23816762ad216a059afa7170e7d0792186",
+        "transport_map/transport.py": "6cab89cb45e8800ae739f025b2518e3f631d44b7b7df76b0a713ee4fa6db3a97",
+        "transport_map/transport_index.py": "b10988570c8e2c0abbb6cf1d04b1ec32a18b85fe5085e87728974e0beb92b372",
+        "transport_map/vendor.py": "ef4e58d084d5dc7875b246ab1d12b2fd37656142285b1db599d22058049fab2b",
+        "transport_map/walking.py": "77d21d424ea16c3a011e81ab699e5366db652054fc59c6268deec0958b94e8a8",
+        "web/boot-loader.css": "5d9afa6e30be9c5c5b2fe02ce84b6b8c09cffa583d26ae20dabd3d5b2880f078",
+        "web/boot-loader.js": "48ff504f2bedf2541e15e7547c3186d8ee3e800f3786365934efbe9a8bfaa429",
+        "web/boot-theme.js": "89f94ec8e4341c9ab9a82e19b048390c364a6cb2fdc8ab28af591d5e82341dc2",
+        "web/i18n.js": "e576b87ac6cab33b902eb41db53e2dde793c5a862cabde25e076f1339ac074c4",
+        "web/i18n/en.json": "7604c746c9878859a129ddf724e94b18d719ac914db1a789d53a0c47b2efe8ae",
+        "web/i18n/ru.json": "7414c92d00d0b58480db2e49eef3e6abd947895cfc09b563439e05d12328d737",
+        "web/language.js": "bdff17fca4825179052338235215eb6fc3d588bc306e7b5e6cdb79323362cbef",
+        "web/page.html": "268c6fa434538a8e0e8b4ed9ae06735f9c129d2de7b1ecd78373aec71ebfda72",
+        "web/rendering/coverage.js": "e7118f5c624ec7143f40a6d48583b27d955c17a061c765b9abcf0af99d4b6a00",
+        "web/rendering/deferred-geometry.js": "f0c1fdd894fbc0faa98d4e4610001413da83e2ba3c0a6cd1f6ebcb8daef10785",
+        "web/rendering/detail.js": "0c7f13fb71387e18edc0f2236a39b010971b5c9e1b56e85f9c00746eec4d234e",
+        "web/rendering/geometry.js": "d0af43de9e465f370d7bf2b13cff8bf52225aca0bf6707928edb5d0b3a8db53c",
+        "web/routes-data-worker.js": "c5b1749f4e3d2146487f7c154e9a61897887602a8ca5b284bf5d044e905d61ba",
+        "web/routes.css": "f225cdf7deb37b7b35b5039d58a3c07d7df8af6a2a336eddede45dbfc7b20bd3",
+        "web/routes.js": "1ef66bf9822efe3d8ea293babbef370bdc0a48c6a2e40f61c41a196f4019c26c",
+        "web/routing/cache.js": "0d661ff34b92f13730df3417922fef233523fa4a586a59211bea6fdef9359a7d",
+        "web/routing/continuations.js": "41f146cd60890d3118aa2dc9f46505f7b24daa61927b619aabeadd6e5f991fb8",
+        "web/routing/coverage.js": "a043b2fecae6237bb95ab2f6c888c6bac43ca462c86d6ab8a7a1a6d80a9657dc",
+        "web/routing/heap.js": "80fb4020e7c5d2c033a9b5d310baf565b45bd6d9366a9eb3de01a85bc5effbd3",
+        "web/routing/itinerary-order.js": "c116f80f7db1776e7e240cb78fc6f5f9b3548d83e547429528795d1ebb6a447e",
+        "web/routing/legs.js": "203d7eef064eb135ff42c99a93100844e36de1a376c73ab6e2aefcd0d6d2779b",
+        "web/routing/metrics.js": "72f0999f4eb5bad1f54c6b30f77490a317df6fe0b4f4676262b187e6ced824ef",
+        "web/routing/raptor-labels.js": "ebd28315ee0b5e723a9c0cd93ce3e882b98513fdbcd97c2b61d819cd34ca2189",
+        "web/routing/raptor.js": "33b38f71d2b84a3d30fe5d75f4371f5bc605692492712257cf298c11e0fdd69e",
+        "web/routing/reachability.js": "b022201401754655057d03afaaddb4e606e11f1537c1fdf37fa4c968ecc4bb1e",
+        "web/routing/walking.js": "8ec31d6711078a4066ab87dbfb0fe61302474683c33fb534f8f25f7ded6a9cda",
+        "web/styles/dark.json": "2b9f53ecd969a6a6b3ee0ce6180fb74dcbfe539a39af9cc2a4688c42119e3066",
+        "web/styles/light.json": "154de43d542d1cf73efce2ad64c36494495fb439ed368156a053c37221e36333",
+        "web/ui/location.js": "ca4a1b3109e17023606c84903e75b5b1c7543b95f0c1d7b1ca61d911f309da0b",
+        "web/ui/share-state.js": "1aea7f9fe30b1b32c18b415191cece1472813f8a98508adf44f5b9f3b90d29ba"
+    },
+    "documents": [
+        {
+            "path": "docs/architecture.md",
+            "summary": "architecture, requirements, boundaries contract",
+            "keywords": [
+                "architecture",
+                "requirements",
+                "boundaries"
+            ],
+            "source_paths": [
+                ".gitignore",
+                "AGENTS.md",
+                "LICENSE",
+                "README.md",
+                "assets/apple-touch-icon.png",
+                "assets/favicon-32.png",
+                "assets/favicon.ico",
+                "assets/favicon.svg",
+                "docs/architecture.md",
+                "docs/binary-format.md",
+                "docs/graph-model.md",
+                "docs/rendering.md",
+                "docs/routing.md",
+                "docs/validation.md"
+            ],
+            "sha256": "3b2ddaf62d9fb705b341c1c3de86baa7252634f8d731989796c21bc1a525ea23"
+        },
+        {
+            "path": "docs/graph-model.md",
+            "summary": "OSM, station, platform, transfer, obstacle, levels contract",
+            "keywords": [
+                "OSM",
+                "station",
+                "platform",
+                "transfer",
+                "obstacle",
+                "levels"
+            ],
+            "source_paths": [
+                "transport_map/area.py",
+                "transport_map/pedestrian.py",
+                "transport_map/station_access.py",
+                "transport_map/station_osm.py",
+                "transport_map/transfers.py",
+                "transport_map/transport.py",
+                "transport_map/transport_index.py",
+                "transport_map/walking.py"
+            ],
+            "sha256": "eae08cc747b0225438c3a4435289d5141967557c3ddfc8bbf5a7ffba68a94b91"
+        },
+        {
+            "path": "docs/routing.md",
+            "summary": "RAPTOR, Dijkstra, time, cache, itinerary contract",
+            "keywords": [
+                "RAPTOR",
+                "Dijkstra",
+                "time",
+                "cache",
+                "itinerary"
+            ],
+            "source_paths": [
+                "tests/client-flow.mjs",
+                "tests/coverage-wave.mjs",
+                "tests/model.mjs",
+                "tests/raptor-driver.mjs",
+                "web/routes.js",
+                "web/routing/cache.js",
+                "web/routing/continuations.js",
+                "web/routing/coverage.js",
+                "web/routing/heap.js",
+                "web/routing/itinerary-order.js",
+                "web/routing/legs.js",
+                "web/routing/metrics.js",
+                "web/routing/raptor-labels.js",
+                "web/routing/raptor.js",
+                "web/routing/reachability.js",
+                "web/routing/walking.js"
+            ],
+            "sha256": "348c453046db9fc5d4046beba358d579f814cdec310d51889b52fcbe62977814"
+        },
+        {
+            "path": "docs/binary-format.md",
+            "summary": "binary, worker, gzip, publication contract",
+            "keywords": [
+                "binary",
+                "worker",
+                "gzip",
+                "publication"
+            ],
+            "source_paths": [
+                "transport_map/publication.py",
+                "transport_map/site_builder.py",
+                "transport_map/vendor.py",
+                "web/routes-data-worker.js"
+            ],
+            "sha256": "67d1ac91b503a724797b63fcf2991c7a852cc21255b34ecdfbc45b0ed95dc5b8"
+        },
+        {
+            "path": "docs/rendering.md",
+            "summary": "Canvas, URL, theme, locale, boot, geolocation contract",
+            "keywords": [
+                "Canvas",
+                "URL",
+                "theme",
+                "locale",
+                "boot",
+                "geolocation"
+            ],
+            "source_paths": [
+                "tests/client-flow.mjs",
+                "transport_map/boot_svg.py",
+                "transport_map/i18n.py",
+                "transport_map/major_roads.py",
+                "web/boot-loader.css",
+                "web/boot-loader.js",
+                "web/boot-theme.js",
+                "web/i18n.js",
+                "web/i18n/en.json",
+                "web/i18n/ru.json",
+                "web/language.js",
+                "web/page.html",
+                "web/rendering/coverage.js",
+                "web/rendering/deferred-geometry.js",
+                "web/rendering/detail.js",
+                "web/rendering/geometry.js",
+                "web/routes.css",
+                "web/styles/dark.json",
+                "web/styles/light.json",
+                "web/ui/location.js",
+                "web/ui/share-state.js"
+            ],
+            "sha256": "107459bdce633cd4791374d0c5da068881e77c966d27ad6dae34d3745ed517bb"
+        },
+        {
+            "path": "docs/validation.md",
+            "summary": "test, audit, benchmark, CI contract",
+            "keywords": [
+                "test",
+                "audit",
+                "benchmark",
+                "CI"
+            ],
+            "source_paths": [
+                ".github/workflows/deploy.yml",
+                ".github/workflows/test.yml",
+                "tests/Dockerfile.browser",
+                "tests/README.md",
+                "tests/audit-compare.py",
+                "tests/benchmark-startup.mjs",
+                "tests/benchmark.mjs",
+                "tests/browser.py",
+                "tests/build-fixture.py",
+                "tests/check-source.py",
+                "tests/client-flow.mjs",
+                "tests/coverage-wave.mjs",
+                "tests/fixtures/osm-quality.osm",
+                "tests/fixtures/routes.json",
+                "tests/fixtures/walking.json",
+                "tests/model.mjs",
+                "tests/raptor-driver.mjs",
+                "tests/run.sh",
+                "tests/test_audit_compare.py",
+                "tests/test_cache_contract.py",
+                "tests/test_differential.py",
+                "tests/test_model.py",
+                "tests/test_osm_parser.py",
+                "tests/test_osm_quality.py",
+                "tests/validate-site.cjs",
+                "tests/walking-property.mjs",
+                "transport_map/diagnostics.py"
+            ],
+            "sha256": "28d75db5862ace78d62cd0bc034ac2ec5fbd859ada57a5c735e672a237f2a683"
+        },
+        {
+            "path": "docs/repocontext/components/build-operations.md",
+            "summary": "CLI, PBF, cache, release, download contract",
+            "keywords": [
+                "CLI",
+                "PBF",
+                "cache",
+                "release",
+                "download"
+            ],
+            "source_paths": [
+                "build-transport-map.py",
+                "tests/test_cache_contract.py",
+                "transport_map/__init__.py",
+                "transport_map/cli.py",
+                "transport_map/common.py",
+                "transport_map/osm_sources.py",
+                "transport_map/pedestrian.py",
+                "transport_map/transfers.py"
+            ],
+            "sha256": "b9c213860cbb72d9b349a071c96a979f2244ded3b3c24393d9fc45957853a171"
+        },
+        {
+            "path": "docs/repocontext/INDEX.md",
+            "summary": "Task navigation",
+            "keywords": [],
+            "source_paths": [],
+            "sha256": "855d80c669a399a1d6c53fd0ed78b5bcb0f52e4b22ce0ef0b4200f63af6828b3"
+        },
+        {
+            "path": "docs/repocontext/CONTEXT.md",
+            "summary": "Essential development context",
+            "keywords": [],
+            "source_paths": [],
+            "sha256": "ac36b64b897e04d12d11846df43c703a34f40760bf7c8bd1ea235e01a5a9ec30"
+        },
+        {
+            "path": "docs/repocontext/COVERAGE.md",
+            "summary": "Semantic review status and gaps",
+            "keywords": [],
+            "source_paths": [],
+            "sha256": "7573d84b36d00fe291a54f2ca265a90eaca6f1b6cc61f108464e42b0404abf89"
+        },
+        {
+            "path": "docs/repocontext/STATE.md",
+            "summary": "Documentation checkpoint",
+            "keywords": [],
+            "source_paths": [],
+            "sha256": "cebeb7807240c6d7186d070f019beba5e41cabcc8064aef5ef432ed4d82e2263"
+        }
+    ],
+    "coverage_status": "partial",
+    "coverage": [
+        {
+            "subsystem": "Build and inputs",
+            "owner": "docs/repocontext/components/build-operations.md",
+            "paths": [
+                "build-transport-map.py",
+                "transport_map/__init__.py",
+                "transport_map/cli.py",
+                "transport_map/common.py",
+                "transport_map/osm_sources.py"
+            ],
+            "status": "partial",
+            "notes": "Cache identity and recovery traced and tested. Remaining final report branches."
+        },
+        {
+            "subsystem": "Transport normalization and area",
+            "owner": "docs/graph-model.md",
+            "paths": [
+                "transport_map/area.py",
+                "transport_map/transport.py",
+                "transport_map/transport_index.py"
+            ],
+            "status": "partial",
+            "notes": "Verified clipping and geometry matcher; complete relation mode/role normalization, route pairing and recovery still require review."
+        },
+        {
+            "subsystem": "Pedestrian and station topology",
+            "owner": "docs/graph-model.md",
+            "paths": [
+                "transport_map/pedestrian.py",
+                "transport_map/station_access.py",
+                "transport_map/station_osm.py",
+                "transport_map/transfers.py",
+                "transport_map/walking.py"
+            ],
+            "status": "partial",
+            "notes": "Facility evidence, role conflict, transfer/cache dependencies traced and tested; remaining area ambiguity, polygon and obstacle/level cases pending."
+        },
+        {
+            "subsystem": "Diagnostics",
+            "owner": "docs/validation.md",
+            "paths": [
+                "transport_map/diagnostics.py"
+            ],
+            "status": "partial",
+            "notes": "CLI audit integration verified; detailed report schema, named audits and local diagnostic internals pending."
+        },
+        {
+            "subsystem": "Serialization and publication",
+            "owner": "docs/binary-format.md",
+            "paths": [
+                "transport_map/publication.py",
+                "transport_map/site_builder.py",
+                "transport_map/vendor.py",
+                "web/routes-data-worker.js"
+            ],
+            "status": "partial",
+            "notes": "Verified stable paths, HTTP import closure, refresh and staging; vendor policy, worker message and edge decode paths reviewed; remaining encoder/decoder bounds pending."
+        },
+        {
+            "subsystem": "Routing engine",
+            "owner": "docs/routing.md",
+            "paths": [
+                "web/routing/cache.js",
+                "web/routing/continuations.js",
+                "web/routing/coverage.js",
+                "web/routing/heap.js",
+                "web/routing/itinerary-order.js",
+                "web/routing/legs.js",
+                "web/routing/metrics.js",
+                "web/routing/raptor-labels.js",
+                "web/routing/raptor.js",
+                "web/routing/reachability.js",
+                "web/routing/walking.js"
+            ],
+            "status": "partial",
+            "notes": "Label-cap instrumentation tested; full expansion and walking path reconstruction trace pending. Shared round generator and independent coverage engine verified by direct/differential tests and old graph comparison."
+        },
+        {
+            "subsystem": "App orchestration",
+            "owner": "docs/routing.md",
+            "paths": [
+                "web/routes.js"
+            ],
+            "status": "partial",
+            "notes": "Profile counter integration inspected; full Canvas and selection lifecycle pending. Unified coverage and final route loops; full browser lifetime still pending. Coverage and round drivers extracted; full browser lifecycle not verified."
+        },
+        {
+            "subsystem": "Boot, localization and UI",
+            "owner": "docs/rendering.md",
+            "paths": [
+                "transport_map/boot_svg.py",
+                "transport_map/i18n.py",
+                "transport_map/major_roads.py",
+                "web/boot-loader.css",
+                "web/boot-loader.js",
+                "web/boot-theme.js",
+                "web/i18n.js",
+                "web/i18n/en.json",
+                "web/i18n/ru.json",
+                "web/language.js",
+                "web/page.html",
+                "web/rendering/coverage.js",
+                "web/rendering/deferred-geometry.js",
+                "web/rendering/detail.js",
+                "web/rendering/geometry.js",
+                "web/routes.css",
+                "web/styles/dark.json",
+                "web/styles/light.json",
+                "web/ui/location.js",
+                "web/ui/share-state.js"
+            ],
+            "status": "partial",
+            "notes": "Verified share state, geolocation, locale/theme selection, geometry retry and boot preview toggle; complete boot asset generator, CSS, style/catalog keys and rendering helpers pending. Safari advisory and single-start DOM stub checked in 0.18.4; real layout pending. Coverage Canvas fixture comparison in Chromium passed; full browser E2E pending."
+        },
+        {
+            "subsystem": "Tests and CI",
+            "owner": "docs/validation.md",
+            "paths": [
+                ".github/workflows/deploy.yml",
+                ".github/workflows/test.yml",
+                "tests/Dockerfile.browser",
+                "tests/README.md",
+                "tests/audit-compare.py",
+                "tests/benchmark-startup.mjs",
+                "tests/benchmark.mjs",
+                "tests/browser.py",
+                "tests/build-fixture.py",
+                "tests/check-source.py",
+                "tests/client-flow.mjs",
+                "tests/coverage-wave.mjs",
+                "tests/fixtures/osm-quality.osm",
+                "tests/fixtures/routes.json",
+                "tests/fixtures/walking.json",
+                "tests/model.mjs",
+                "tests/raptor-driver.mjs",
+                "tests/run.sh",
+                "tests/test_audit_compare.py",
+                "tests/test_cache_contract.py",
+                "tests/test_differential.py",
+                "tests/test_model.py",
+                "tests/test_osm_parser.py",
+                "tests/test_osm_quality.py",
+                "tests/validate-site.cjs",
+                "tests/walking-property.mjs"
+            ],
+            "status": "partial",
+            "notes": "Fast suite executed; cache and evidence regressions reviewed. Full browser acceptance and complete fixture audit pending. Production-wave and private access policy regressions executed in 0.18.2. Direct client-flow tests and prior direct-round evidence comparison passed."
+        },
+        {
+            "subsystem": "Repository instructions and public docs",
+            "owner": "docs/architecture.md",
+            "paths": [
+                ".gitignore",
+                "AGENTS.md",
+                "README.md",
+                "docs/architecture.md",
+                "docs/binary-format.md",
+                "docs/graph-model.md",
+                "docs/rendering.md",
+                "docs/routing.md",
+                "docs/validation.md"
+            ],
+            "status": "partial",
+            "notes": "All six existing contracts and AGENTS read; README headings reviewed, full unique requirements cross-check pending."
+        },
+        {
+            "subsystem": "License and icons",
+            "owner": "docs/architecture.md",
+            "paths": [
+                "LICENSE",
+                "assets/apple-touch-icon.png",
+                "assets/favicon-32.png",
+                "assets/favicon.ico",
+                "assets/favicon.svg"
+            ],
+            "status": "excluded",
+            "notes": "Static artwork and license contents excluded from semantic code review; preserve unchanged in source. Asset publication interface belongs to binary contract."
+        }
+    ]
+}

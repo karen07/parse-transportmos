@@ -38,26 +38,6 @@ WALK_HIGHWAYS = {
 WALK_GRID_M = 100.0
 
 
-# Explicit test-only override of four OSM ways found by the station inspector.
-# These ways are tagged access=private. Do not apply the exception globally.
-MOSKVORECHYE_PRIVATE_WAYS = frozenset(
-    {
-        149737448,
-        149737453,
-        149737460,
-        160799180,
-    }
-)
-
-
-MOSKVORECHYE_PLATFORM_IDS = frozenset(
-    {
-        "n1987940555",
-        "n1987940556",
-    }
-)
-
-
 def walking_direction_allowed(tags):
     """Do not accept a way whose explicit restrictions forbid both directions."""
     direction = (tags.get("oneway:foot") or "").lower()
@@ -65,27 +45,6 @@ def walking_direction_allowed(tags):
     backward = direction not in {"yes", "1", "true"}
     backward = backward and tags.get("foot:backward") != "no"
     return forward or backward
-
-
-def allow_station_private_way(way_id, tags, enabled):
-    """Explicit, local, experimental station-path access override.
-
-    Private access is not proof of public access. Never bypass foot=no or
-    non-footway restrictions, and never generate a synthetic connector.
-    """
-    if not walking_direction_allowed(tags):
-        return False
-    if not enabled or way_id not in MOSKVORECHYE_PRIVATE_WAYS:
-        return False
-    if tags.get("highway") not in {"footway", "path", "steps"}:
-        return False
-    if (tags.get("access") or "").lower() != "private":
-        return False
-    if (tags.get("foot") or "").lower() in WALK_DENIED:
-        return False
-    if tags.get("area") == "yes":
-        return False
-    return True
 
 
 MAX_WALK_UI_MINUTES = 15.0
@@ -134,9 +93,15 @@ def is_walkable_way(tags):
     return True
 
 
-def is_exterior_walkway(tags):
-    """A surface walking edge that can anchor access to the street network."""
+def is_surface_level(level, layer):
+    return level in (None, "0", "0.0") and layer in (None, "0", "0.0")
+
+
+def is_surface_walkway(tags):
+    """A mapped ground-level walking edge suitable for inferred stop access."""
     if not is_walkable_way(tags):
+        return False
+    if not is_surface_level(tags.get("level"), tags.get("layer")):
         return False
     if tags.get("highway") in {"steps", "elevator", "corridor"}:
         return False
@@ -144,13 +109,16 @@ def is_exterior_walkway(tags):
         return False
     if tags.get("tunnel") not in (None, "no"):
         return False
-    if tags.get("covered") == "yes":
-        return False
     # A bridge is usable as a way but is not a safe point for inferred
     # connectors from a station door onto a different vertical level.
     if tags.get("bridge") not in (None, "no"):
         return False
     return True
+
+
+def is_exterior_walkway(tags):
+    """A surface walking edge that can anchor access to the street network."""
+    return is_surface_walkway(tags) and tags.get("covered") != "yes"
 
 
 def is_linear_station_walkway(tags, references):
@@ -286,7 +254,11 @@ class WalkNodeCollector(OsmiumSimpleHandler):
         layer = tags.get("layer")
         if level is not None or layer is not None:
             self.node_levels[node.id] = (level, layer)
-        if tags.get("barrier") and tags.get("access") in WALK_DENIED:
+        if (
+            tags.get("barrier")
+            and tags.get("access") in WALK_DENIED
+            and tags.get("foot") not in {"yes", "designated", "permissive"}
+        ):
             self.blocked.add(node.id)
         if tags.get("foot") in WALK_DENIED:
             self.blocked.add(node.id)
@@ -300,7 +272,6 @@ class WalkWayCollector(OsmiumSimpleHandler):
         self,
         nodes,
         blocked,
-        allow_private_station_ways=False,
         station_way_ids=None,
         node_levels=None,
     ):
@@ -308,25 +279,25 @@ class WalkWayCollector(OsmiumSimpleHandler):
         self.node_levels = node_levels or {}
         self.nodes = nodes
         self.blocked = blocked
-        self.allow_private_station_ways = allow_private_station_ways
         self.graph_nodes = []
         self.graph_index = {}
         self.station_way_ids = station_way_ids or set()
         self.station_way_nodes = {}
+        self.non_surface_station_way_ids = set()
         self.open_platform_endpoints = {}
-        self.surface_railway_segments = []
+        self.inferred_link_obstacles = []
         self.station_way_names = {}
         self.station_way_centers = {}
+        self.station_facility_way_nodes = {}
         self.platform_way_ids = set()
         self.platform_polygons = []
         self.walk_stubs = {}
         self.street_edges = set()
         self.street_nodes = set()
         self.exterior_edges = set()
+        self.surface_edges = set()
         self.preferred_exterior_edges = set()
         self.edges = []
-        self.preferred_edges = set()
-        self.accepted_private_way_ids = set()
         self.ways_count = 0
 
     def index_for(self, osm_id):
@@ -338,24 +309,37 @@ class WalkWayCollector(OsmiumSimpleHandler):
         return index
 
     def way(self, way):
+        if way.id in self.station_way_ids and (
+            not is_surface_level(way.tags.get("level"), way.tags.get("layer"))
+            or way.tags.get("bridge") not in (None, "no")
+            or way.tags.get("tunnel") not in (None, "no")
+        ):
+            self.non_surface_station_way_ids.add("w" + str(way.id))
         if way.tags.get("railway") in ("station", "halt", "platform") or (
             way.tags.get("public_transport") in ("station", "platform")
         ):
             if way.tags.get("name"):
                 self.station_way_names["w" + str(way.id)] = way.tags.get("name")
         references = [node.ref for node in way.nodes]
-        # Physical rail centerlines are used ONLY as barriers for inferred
-        # platform-to-footway connectors, never as walkable graph edges.
-        rail = way.tags.get("railway")
-        if rail in {"rail", "subway", "light_rail", "narrow_gauge"} and (
-            way.tags.get("tunnel") in (None, "no")
-            and way.tags.get("bridge") in (None, "no")
-            and way.tags.get("layer") in (None, "0")
+        if (
+            way.tags.get("railway") in ("station", "halt")
+            or way.tags.get("building") == "train_station"
+        ) and (
+            way.tags.get("access") not in WALK_DENIED
+            and way.tags.get("foot") not in WALK_DENIED
         ):
+            self.station_facility_way_nodes["w" + str(way.id)] = tuple(
+                ref
+                for ref in references
+                if ref in self.nodes and ref not in self.blocked
+            )
+        # Obstacles constrain inferred links only, never mapped topology.
+        kind = obstacle_kind(way.tags)
+        if kind:
             for left, right in zip(references, references[1:]):
                 if left in self.nodes and right in self.nodes:
-                    self.surface_railway_segments.append(
-                        (self.nodes[left], self.nodes[right])
+                    self.inferred_link_obstacles.append(
+                        (self.nodes[left], self.nodes[right], kind)
                     )
         if way.tags.get("railway") in ("station", "halt", "platform") or (
             way.tags.get("public_transport") in ("station", "platform")
@@ -366,12 +350,7 @@ class WalkWayCollector(OsmiumSimpleHandler):
                     sum(point[0] for point in known) / len(known),
                     sum(point[1] for point in known) / len(known),
                 )
-        private_station = allow_station_private_way(
-            way.id,
-            way.tags,
-            self.allow_private_station_ways,
-        )
-        is_street = is_walkable_way(way.tags) or private_station
+        is_street = is_walkable_way(way.tags)
         tagged_platform = way.tags.get("railway") == "platform" or (
             way.tags.get("public_transport") == "platform"
         )
@@ -380,7 +359,8 @@ class WalkWayCollector(OsmiumSimpleHandler):
             self.platform_way_ids.add(way.id)
         if not is_street and not is_platform:
             return
-        is_outdoor = not private_station and is_exterior_walkway(way.tags)
+        is_surface = is_surface_walkway(way.tags)
+        is_outdoor = is_surface and is_exterior_walkway(way.tags)
         is_pedestrian_priority = way.tags.get("highway") in {
             "footway",
             "path",
@@ -414,13 +394,13 @@ class WalkWayCollector(OsmiumSimpleHandler):
                 ]
             )
             edge_index = len(self.edges) - 1
-            if private_station:
-                self.preferred_edges.add(edge_index)
             if is_street and not is_platform_only:
                 self.street_edges.add(edge_index)
                 self.street_nodes.update(
                     (self.graph_index[a_id], self.graph_index[b_id])
                 )
+                if is_surface:
+                    self.surface_edges.add(edge_index)
                 if is_outdoor:
                     self.exterior_edges.add(edge_index)
                     if is_pedestrian_priority:
@@ -443,6 +423,7 @@ class WalkWayCollector(OsmiumSimpleHandler):
                                 "layer": way.tags.get("layer"),
                                 "name": way.tags.get("name"),
                                 "railway": way.tags.get("railway"),
+                                "direction": direction,
                             }
                         )
             if is_street and not tagged_platform:
@@ -494,8 +475,6 @@ class WalkWayCollector(OsmiumSimpleHandler):
                     if ref in self.graph_index
                 ]
             self.ways_count += 1
-            if private_station:
-                self.accepted_private_way_ids.add(way.id)
 
 
 def walk_segment_distance(x, y, a, b):
@@ -516,8 +495,10 @@ def build_walk_segment_grid(nodes, edges, cell_size=WALK_GRID_M):
         x1 = math.floor(max(a[0], b[0]) / cell_size)
         y0 = math.floor(min(a[1], b[1]) / cell_size)
         y1 = math.floor(max(a[1], b[1]) / cell_size)
-        # Avoid multiplying very long edges across thousands of cells.
+        # Long diagonals still need a conservative linear grid cover.
         if (x1 - x0 + 1) * (y1 - y0 + 1) > 10000:
+            for cell in segment_cells(a, b, cell_size):
+                grid[cell].append(index)
             continue
         for gx in range(x0, x1 + 1):
             for gy in range(y0, y1 + 1):
@@ -526,12 +507,18 @@ def build_walk_segment_grid(nodes, edges, cell_size=WALK_GRID_M):
 
 
 def nearest_walk_segment(
-    x, y, nodes, edges, grid, max_snap, preferred_edges=None, allowed_edges=None
+    x,
+    y,
+    nodes,
+    edges,
+    grid,
+    max_snap,
+    allowed_edges=None,
+    candidate_allowed=None,
 ):
     cx, cy = math.floor(x / WALK_GRID_M), math.floor(y / WALK_GRID_M)
     radius = math.ceil(max_snap / WALK_GRID_M) + 1
     best = None
-    preferred = None
     checked = set()
     for gx in range(cx - radius, cx + radius + 1):
         for gy in range(cy - radius, cy + radius + 1):
@@ -543,18 +530,12 @@ def nearest_walk_segment(
                 checked.add(idx)
                 a, b, _length, _direction = edges[idx]
                 t, dist = walk_segment_distance(x, y, nodes[a], nodes[b])
+                if dist > max_snap:
+                    continue
+                if candidate_allowed is not None and not candidate_allowed(idx, t):
+                    continue
                 if dist <= max_snap and (best is None or dist < best[2]):
                     best = (idx, t, dist)
-                if (
-                    preferred_edges is not None
-                    and idx in preferred_edges
-                    and dist <= max_snap
-                    and (preferred is None or dist < preferred[2])
-                ):
-                    preferred = (idx, t, dist)
-    # Use a station footway only if it is near the otherwise closest edge.
-    if preferred and best and preferred[2] <= best[2] + 12.0:
-        return preferred
     return best
 
 
@@ -578,35 +559,68 @@ def segment_intersects(start, end, first, second):
     return a * b <= 0 and c * d <= 0
 
 
-def railway_barrier_grid(tracks, cell_size=100.0):
-    grid = defaultdict(list)
-    for idx, (start, end) in enumerate(tracks):
-        gx0 = math.floor(min(start[0], end[0]) / cell_size)
-        gx1 = math.floor(max(start[0], end[0]) / cell_size)
-        gy0 = math.floor(min(start[1], end[1]) / cell_size)
-        gy1 = math.floor(max(start[1], end[1]) / cell_size)
-        if (gx1 - gx0 + 1) * (gy1 - gy0 + 1) > 400:
-            continue
-        for gx in range(gx0, gx1 + 1):
-            for gy in range(gy0, gy1 + 1):
-                grid[(gx, gy)].append(idx)
-    return grid
+def segment_cells(start, end, cell_size):
+    """Conservative grid cover, linear in segment length rather than bbox area."""
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    pieces = max(1, math.ceil(max(abs(dx), abs(dy)) / cell_size))
+    cells = set()
+    for i in range(pieces):
+        a = (start[0] + dx * i / pieces, start[1] + dy * i / pieces)
+        b = (start[0] + dx * (i + 1) / pieces, start[1] + dy * (i + 1) / pieces)
+        for x in range(
+            math.floor(min(a[0], b[0]) / cell_size),
+            math.floor(max(a[0], b[0]) / cell_size) + 1,
+        ):
+            for y in range(
+                math.floor(min(a[1], b[1]) / cell_size),
+                math.floor(max(a[1], b[1]) / cell_size) + 1,
+            ):
+                cells.add((x, y))
+    return cells
 
 
-def inferred_link_crosses_rail(start, end, tracks, grid, cell_size=100.0):
-    tested = set()
-    gx0 = math.floor(min(start[0], end[0]) / cell_size)
-    gx1 = math.floor(max(start[0], end[0]) / cell_size)
-    gy0 = math.floor(min(start[1], end[1]) / cell_size)
-    gy1 = math.floor(max(start[1], end[1]) / cell_size)
-    for gx in range(gx0, gx1 + 1):
-        for gy in range(gy0, gy1 + 1):
-            for idx in grid.get((gx, gy), ()):
-                if idx not in tested:
-                    tested.add(idx)
-                    if segment_intersects(start, end, *tracks[idx]):
-                        return True
-    return False
+def obstacle_kind(tags):
+    if any(
+        tags.get(k) not in (None, "no", "0", "0.0")
+        for k in ("bridge", "tunnel", "layer", "level")
+    ):
+        return None
+    if tags.get("railway") in {"rail", "subway", "light_rail", "narrow_gauge"}:
+        return "rail"
+    if tags.get("barrier") in {"fence", "wall", "retaining_wall", "city_wall", "hedge"}:
+        return "barrier"
+    if tags.get("natural") == "water" or tags.get("waterway") in {
+        "river",
+        "stream",
+        "canal",
+        "ditch",
+        "drain",
+        "riverbank",
+    }:
+        return "water"
+    return None
+
+
+class InferredLinkObstacles:
+    def __init__(self, obstacles, cell_size=100.0):
+        self.obstacles = obstacles
+        self.cell_size = cell_size
+        self.grid = defaultdict(list)
+        for idx, (start, end, _kind) in enumerate(obstacles):
+            for cell in segment_cells(start, end, cell_size):
+                self.grid[cell].append(idx)
+
+    def crossing(self, start, end):
+        tested = set()
+        for cell in sorted(segment_cells(start, end, self.cell_size)):
+            for idx in self.grid.get(cell, ()):
+                if idx in tested:
+                    continue
+                tested.add(idx)
+                a, b, kind = self.obstacles[idx]
+                if segment_intersects(start, end, a, b):
+                    return kind
+        return None
 
 
 def polygon_contains(point, ring):
@@ -648,25 +662,23 @@ def platform_boundary_distance(point, ring):
 
 
 def platform_level_compatible(platform, stub):
-    """Explicit conflicting levels are forbidden; unknown levels remain unknown."""
-    level, layer, _kind = stub
-    if (
-        platform["level"] is not None
-        and level is not None
-        and platform["level"] != level
-    ):
-        return False
-    if (
-        platform["layer"] is not None
-        and layer is not None
-        and platform["layer"] != layer
-    ):
-        return False
+    """Unknown levels never authorize a link to an explicitly nonzero level."""
+    for left, right in zip((platform["level"], platform["layer"]), stub[:2]):
+        if left in (None, "0", "0.0") and right in (None, "0", "0.0"):
+            continue
+        if left is None or right is None or left != right:
+            return False
     return True
 
 
 def link_platform_surfaces(
-    nodes, edges, platforms, walk_stubs, platform_way_nodes=None, cell_size=100.0
+    nodes,
+    edges,
+    platforms,
+    walk_stubs,
+    platform_way_nodes=None,
+    cell_size=100.0,
+    obstacles=None,
 ):
     """OTP-style platform entries: connect genuine walking stubs inside areas.
 
@@ -674,6 +686,7 @@ def link_platform_surfaces(
     explicitly mapped levels. Each added edge is inside the platform polygon
     and keeps its own provenance outside the street coverage drawing.
     """
+    obstacle_index = InferredLinkObstacles(obstacles or ())
     active_cells = set()
     for platform in platforms:
         ring = [nodes[index] for index in platform["ring"]]
@@ -707,6 +720,9 @@ def link_platform_surfaces(
             continue
         if platform["railway"] not in ("platform", None):
             continue
+        if platform.get("direction", 11) in (2, 3, 12, 13):
+            counts["directed_platform_no_inferred_links"] += 1
+            continue
         west = min(p[0] for p in ring)
         east = max(p[0] for p in ring)
         south = min(p[1] for p in ring)
@@ -739,9 +755,14 @@ def link_platform_surfaces(
                 length = math.hypot(
                     nodes[border][0] - point[0], nodes[border][1] - point[1]
                 )
-                if length <= 80.0 and not segment_crosses_polygon(
+                if 0.12 < length <= 80.0 and not segment_crosses_polygon(
                     point, nodes[border], ring
                 ):
+                    if is_surface_level(
+                        platform["level"], platform["layer"]
+                    ) and obstacle_index.crossing(point, nodes[border]):
+                        counts["blocked_platform_links"] += 1
+                        continue
                     visible.append((length, border))
             if not visible:
                 counts["no_visible_boundary"] += 1
@@ -775,6 +796,11 @@ def link_platform_surfaces(
                     if 0.12 < length <= 250.0 and not segment_crosses_polygon(
                         nodes[left], nodes[right], ring
                     ):
+                        if is_surface_level(
+                            platform["level"], platform["layer"]
+                        ) and obstacle_index.crossing(nodes[left], nodes[right]):
+                            counts["blocked_platform_links"] += 1
+                            continue
                         edges.append([left, right, round(length, 1), 11])
                         counts["platform_visibility_edges"] += 1
     counts["mapped_platform_polygons"] = len(platforms)
@@ -930,17 +956,39 @@ def choose_boarding_platforms(entrances, stops, way_nodes, nodes):
     """
     counts = Counter()
     for stop in stops:
-        access = entrances.platform_access.get(stop["id"])
+        stop_id = stop["id"]
+        if not set(stop.get("modes", ())) & StationEntranceCollector.RAIL_MODES:
+            continue
+        if stop_id in entrances.platform_objects:
+            entrances.platform_access[stop_id].setdefault(stop_id, "platform")
+        access = entrances.platform_access.get(stop_id)
         if not access:
+            entrances.platform_selection[stop["id"]] = "no_candidate"
+            continue
+        entrances.platform_candidates_before_selection[stop_id] = dict(access)
+        if access.get(stop_id) == "conflicting_roles":
+            access.clear()
+            entrances.platform_selection[stop_id] = "conflicting_roles"
+            counts["conflicting_platform_roles"] += 1
+            continue
+        if stop_id in access:
+            key = stop["id"]
+            role = access[key]
+            access.clear()
+            access[key] = role
+            entrances.platform_selection[stop["id"]] = "explicit_route_platform"
+            counts["selected_explicit_route_platform"] += 1
             continue
         scored = sorted(
             (station_platform_distance(stop, key, entrances, way_nodes, nodes), key)
             for key in access
+            if access[key] != "conflicting_roles"
         )
         scored = [candidate for candidate in scored if math.isfinite(candidate[0])]
         if not scored:
             access.clear()
             counts["unlocated_platforms"] += 1
+            entrances.platform_selection[stop["id"]] = "unlocated_platforms"
             continue
         # Even an explicitly mapped stop_area is not a pass for a distant
         # platform. Position-to-platform horizontal separation must be sane.
@@ -952,15 +1000,18 @@ def choose_boarding_platforms(entrances, stops, way_nodes, nodes):
         if scored[0][0] > limit:
             access.clear()
             counts["too_distant_platforms"] += 1
+            entrances.platform_selection[stop["id"]] = "too_distant_platforms"
             continue
         if len(scored) > 1 and scored[1][0] - scored[0][0] < 6.0:
             access.clear()
             counts["ambiguous_boarding_platforms"] += 1
+            entrances.platform_selection[stop["id"]] = "ambiguous_boarding_platforms"
             continue
         key = scored[0][1]
         role = access[key]
         access.clear()
         access[key] = role
+        entrances.platform_selection[stop["id"]] = "selected_unique_platform"
         counts["selected_unique_platform"] += 1
     print("[platform] boarding selection:", dict(counts), flush=True)
     return dict(counts)
@@ -973,9 +1024,6 @@ def inferred_platform_point_stops(entrances, ways, parents, trusted_roots):
     Avoid inferred connections across explicitly elevated/depressed levels.
     """
 
-    def surface_level(level, layer):
-        return level in (None, "0", "0.0") and layer in (None, "0", "0.0")
-
     # Only interfaces identified with at least one actual rail route are used.
     referenced = {
         key for accesses in entrances.platform_access.values() for key in accesses
@@ -984,7 +1032,7 @@ def inferred_platform_point_stops(entrances, ways, parents, trusted_roots):
     for key in sorted(referenced):
         if key.startswith("n"):
             level, layer = entrances.platform_point_levels.get(key, (None, None))
-            if not surface_level(level, layer):
+            if not is_surface_level(level, layer):
                 continue
             coords = entrances.station_centers.get(key)
             if coords is None:
@@ -1009,7 +1057,7 @@ def inferred_platform_point_stops(entrances, ways, parents, trusted_roots):
             )
         elif key.startswith("w"):
             item = ways.open_platform_endpoints.get(int(key[1:]))
-            if item is None or not surface_level(item["level"], item["layer"]):
+            if item is None or not is_surface_level(item["level"], item["layer"]):
                 continue
             for osm_id, graph_node in item["ends"]:
                 if node_in_exterior_component(graph_node, parents, trusted_roots):

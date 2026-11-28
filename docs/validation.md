@@ -1,0 +1,222 @@
+# Build and validation
+
+## Commands
+
+```sh
+./build-transport-map.py --help
+./build-transport-map.py --report-json build/audit.json
+./build-transport-map.py --audit-rail-access build/rail-access.json
+python3 -m http.server 8000 --directory site
+```
+
+For UI-only updates of a current graph:
+
+```sh
+./build-transport-map.py --refresh-web-assets
+```
+
+The generator uses regional PBF caches and source/implementation fingerprints.
+A clean build can be made by deleting generated `build/` and `site/`; this
+requires downloading source data again. Do not do so if existing PBFs are
+needed. Cache fingerprints are implementation-specific, not migration versions.
+
+## Required regression scenarios
+
+| Area | Expected behavior |
+| --- | --- |
+| One-way edge a->b, point inside edge | Forward seeds b; reverse seeds a |
+| Exit-only platform | Reachable from platform to street, not in reverse |
+| Entry-only platform | Reachable from street to platform, not in reverse |
+| Two streets with shared virtual hub | No walking/transfer shortcut through hub |
+| Alighting at virtual hub | Its own exit budget is propagated |
+| Other source reaches hub with larger budget | No extra exit budget leaks |
+| Obstacle-index lookup | Same intersection result as exhaustive segment checks |
+| Inferred stop connector | No crossing mapped at-grade obstacle; try next candidate |
+| Surface inferred attachment | No ground-to-elevated or underground snap |
+| Platform visibility | No inferred obstacle crossing or one-way shortcut |
+| Long walking diagonal | Remains indexed and snappable |
+| XOR-coded edge weight | Decoded decimeter weight equals original, even for non-chord costs |
+| Explicit stop_area | Not overridden by unrelated same-name area |
+| Platform with different entry/exit nodes | Choose nearest usable node per direction |
+| Conflicting PTv2 roles | No boarding or alighting at paired object |
+| Estimated transfer | Preserve sparse provenance; label estimate; no fake polyline |
+| Actual mapped platform passage | Retains real directed connectivity |
+| Arbitrary point at station coordinates | Snap to street; no free platform entry |
+| Explicit stop destination | Exact alighting object and zero final walk |
+| Share URL | Correct point/stop identity, language/theme, no camera |
+| Disjoint route intervals | Uncovered intermediate edge is not merged |
+| Repeated route geometry | No invalid geometry crossing or wrong direction |
+| Cancelled RAPTOR round | No partially committed result |
+| Hidden route/stop layers | No endless pending profile; show on zoom |
+| Map moving during calculation | Cancel stale painting without losing results |
+| Boot preview | Network graph not downloaded until opened |
+| Lazy geometry failure | Explicit fallback, no crash |
+| Binary data round trip | Same nodes, distances, flags and terminal indexes |
+| UI-only rebuild | Network/geometry bytes unchanged |
+| Published modules | All relative imports resolve at unchanged source paths |
+
+Use small controlled graphs to check directional semantics, not only aggregate
+counts. Compare JavaScript searches with Python transfer results; verify
+reachable sets and distances. Test a full Moscow rebuild when changing OSM
+processing, then inspect `rail_directed_access`, `pedestrian.attachment_issues`,
+`geometry_distance_rejection_counts`, `extraction_audit` and the before/after
+route counts. A reduction in connectivity can be a correction of false paths.
+Do not force warning counts to zero or claim an isolated station is repaired
+without checking its actual OSM data.
+
+## Release checks
+
+Run Python compilation and JavaScript syntax checks. Validate JSON and YAML,
+ASCII rules, generated HTML line lengths, archive members and hashes. Perform
+real browser testing of startup, graph load, walking waves, route visibility,
+selection, destination, theme, language, geolocation and warm reload. Use the
+same settings and device for before/after performance measurement. Separate
+CPU time, wall time, transferred compressed bytes and memory estimates.
+
+Source-only archives include the maintained `tests/` code and small input
+fixtures. Exclude downloaded datasets, build/site output, Python bytecode,
+temporary fixtures, `tests/.artifacts/` and `.git/`. No full browser or real
+OSM verification may be claimed from syntax checks or small fixtures alone.
+
+## Automated checks
+
+```sh
+tests/run.sh fast     # Python 3 and Node.js 22+, no downloads
+tests/run.sh browser  # Docker only on host; builds actual fixture site
+tests/run.sh          # Both stages
+```
+
+The fast suite uses deterministic graph cases, the actual Python compiler and
+JS worker decoder, and malformed inputs. Vendor output is substituted only
+for the offline publication fixture; this fixture is never served to a browser.
+`tests/validate-site.cjs` also executes the published boot script with a minimal
+DOM stub for desktop/mobile Safari, Chrome, Chrome iOS, Firefox, Firefox iOS
+and Edge. Checks advisory visibility and unchanged single-start behavior;
+this is not a browser layout or performance test.
+The browser suite downloads the pinned real libraries, serves the generated
+site over HTTP and exercises real Chromium, Workers, ES modules, Leaflet and
+MapLibre. A local GeoJSON basemap fixture avoids dependence on the live tile
+service. Browser logs, screenshots and HTML on failure go to `tests/.artifacts/`.
+GitHub Actions runs both suites on push, PR and before a release deployment.
+The release additionally validates and decodes the actual staged dataset.
+
+## Reproducibility
+
+`build/build-manifest.json` records the full graph build: source URLs, local
+input filenames, sizes and SHA-256 hashes, generator module digests, Python
+and osmium versions, effective options and the publication manifest digest.
+Regional PBF merge and extract cache keys use content and implementation
+fingerprints. Keep the exact input files if an identical snapshot is needed;
+a later download may contain new OSM edits. An asset-only refresh leaves the
+full-build provenance record intact, so its site manifest digest describes
+the original full build, not later UI-only refreshes. No manifest claims
+bit-identical output across untested Python/osmium versions.
+
+## Differential and property checks
+
+The fast suite runs the production `routing/raptor.js` against an independent
+Python exhaustive whole-ride enumerator on 1,001 deterministic small cases,
+including mixed route orders, transfer limits, stop roles, unreachable edges
+and multiple initial boardings. The synthetic driver supplies edge costs and
+boarding options; it does not verify real OSM mapping, terminal continuation,
+UI orchestration or global optimality when label caps discard candidates.
+Walking uses 200 seeded random directed graphs checked by Bellman-Ford in both
+directions with terminal restrictions and bounded budgets. Decoder tests
+reject deterministic truncation and malformed section metadata; arbitrary
+bit flips may still encode a valid graph and are not all required to fail.
+
+Compare reports using stable OSM IDs rather than generated vertex indexes:
+
+```sh
+python3 tests/audit-compare.py old-audit.json build/audit.json
+python3 tests/audit-compare.py old-audit.json build/audit.json --fail-on-new
+```
+
+Disappeared issues are not automatically repairs: an object may be missing
+from the newer dataset. The optional failure gate flags new IDs or changed
+statuses for review, not necessarily regressions. Compare identical PBF
+snapshots when attributing changes to code.
+
+The optional synthetic CPU benchmark prints median and p95 after warmup:
+
+```sh
+node --experimental-default-type=module tests/benchmark.mjs build/benchmark.json
+```
+
+Use the same machine and Node version for comparisons. This measures the
+round engine and synthetic setup, not a full browser or Moscow workload.
+No absolute timing gate is enforced on heterogeneous CI runners.
+
+Columnar stream encoding preserves the order and values of all decoded arrays.
+A full rebuild is required when changing the binary contract; UI-only refresh
+rejects outdated formats before modifying assets.
+
+CI additionally runs the real OSM parser fixture with pyosmium installed.
+The fast offline suite skips only this parser test if pyosmium is unavailable.
+Obstacle intersection tests and station attachment tests still run offline.
+
+For startup measurement on a locally generated site, use the matching source
+checkout and the same Node version and host for each release:
+
+```sh
+node --expose-gc --experimental-default-type=module \
+    tests/benchmark-startup.mjs site build/startup.json
+```
+
+This measures gzip decode, CSR construction and walking-grid initialization
+with two warmups and ten measured runs. It excludes HTTP, browser scheduling,
+map tiles and actual paint. Do not treat these CPU timings as browser E2E.
+
+See [build operations](repocontext/components/build-operations.md) for exact
+cache keys and operational caveats. `tests/test_cache_contract.py` exercises
+content changes with identical file stamps, graph weights/directions/hints,
+corrupt cache and PBF outputs, and facility evidence and entrance conflicts.
+PBF merge/extract tests mock the parser; they verify cache decisions only.
+`tests/model.mjs` checks finite-cap counters independently of Pareto rejection.
+
+## Simplicity regression (0.18.2)
+
+`tests/coverage-wave.mjs` directly imports the production coverage engine with
+fixture graph data and stubbed UI callbacks. Check tier order, terminal
+restrictions, partial origin intervals, cancellation and buffer reuse. It is
+not a browser render test. `test_osm_quality.py` verifies private footways follow normal
+access rules even for the former station allowlist.
+
+Performance acceptance: compare identical graph, settings, device and browser
+against the prior release. Include first visible coverage and final paint time;
+see the architecture simplicity policy. Node wave CPU time is a microbenchmark,
+not an end-to-end interaction measure.
+
+## Stable publication paths (0.18.3)
+
+`tests/test_model.py#test_clean_build_refresh_stage_and_corruption` verifies
+fixed data names, byte-identical modules and entry, no asset version queries,
+recursive HTTP import resolution under a subpath, refresh byte preservation,
+source/manifest validation and corruption rejection. Vendor files are
+substituted only for offline tests. Browser and full OSM acceptance remain open.
+
+## Client boundary regression (0.19.0)
+
+`tests/client-flow.mjs` checks sync/async round reuse, cancelled incomplete
+rounds, coverage tier order, Canvas composite order, zoom invalidation and
+coalesced viewport scheduling with stubbed map and Canvas calls. The actual
+RAPTOR differential driver also checks complete evidence from the shared
+controller against direct round expansion.
+
+Release verification used the prior source archive as comparison baseline.
+The old archived Moscow graph (1,789,498 nodes, 2,111,210 edges) was decoded
+and supplied to both coverage engines with the same synthetic stop sources,
+400 m budget and no terminal annotations (old data format). Six runs per
+engine, alternating order, produced identical remaining and settled array
+SHA-256 values and 1,733,492 settled vertices summed across four tiers.
+Node median CPU: old 797.78 ms, new 814.62 ms (+2.1%); wall: old 936.74 ms,
+new 890.47 ms (-4.9%). These are isolated coverage measurements, not browser
+latency or proof of improved Safari performance.
+
+Separate actual Chromium 144 Canvas comparison with stubbed map projection
+used three crossing edges, a partial origin interval, progressive tier
+notifications, dark/light and zoom 10.2/15.5 plus redraw. All 12 PNG data URLs
+matched the previous renderer. This is a small-scene comparison, not a full
+map or browser integration test. HTTP browser navigation was blocked by the
+environment and pinned vendor download could not resolve its registry host.
+Full browser E2E and current Moscow build remain unverified.

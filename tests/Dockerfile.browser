@@ -1,0 +1,5 @@
+FROM mcr.microsoft.com/playwright/python:v1.51.0-noble
+RUN pip install --no-cache-dir playwright==1.51.0
+WORKDIR /project
+ENV PYTHONPATH=/project PYTHONDONTWRITEBYTECODE=1
+CMD ["python3", "tests/browser.py"]

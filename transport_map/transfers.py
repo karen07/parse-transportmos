@@ -1,22 +1,18 @@
 """Transfers for the Moscow transport map."""
 
-import gzip
-import hashlib
 import heapq
-import json
 import math
 import time
 from array import array
 from collections import OrderedDict, defaultdict
-from pathlib import Path
 
 from .common import (
-    SURFACE_MODES,
     TRANSFERS_CACHE_NAME,
-    TRANSFERS_TEST_CACHE_NAME,
     cache_implementation,
+    content_fingerprint,
+    read_graph_cache,
+    write_graph_cache,
 )
-from .walking import MOSKVORECHYE_PLATFORM_IDS
 
 # Offline walking transfer graph: directed CSR with network shortest paths.
 # This is distinct from the full OSM graph needed for on-map coverage.
@@ -29,7 +25,7 @@ def merge_interchange_hints(offsets, targets, meters, hints, stop_count):
     missing transfer targets are added; hints do not alter walking geometry.
     """
     if not hints:
-        return offsets, targets, meters
+        return offsets, targets, meters, []
     by_source = defaultdict(list)
     for a, b, distance, _relation_id in hints:
         if 0 <= a < stop_count and 0 <= b < stop_count and a != b:
@@ -37,7 +33,7 @@ def merge_interchange_hints(offsets, targets, meters, hints, stop_count):
     new_offsets = [0]
     new_targets = []
     new_meters = []
-    inserted = 0
+    estimated_arcs = []
     for source in range(stop_count):
         current = dict(
             zip(
@@ -45,21 +41,27 @@ def merge_interchange_hints(offsets, targets, meters, hints, stop_count):
                 meters[offsets[source] : offsets[source + 1]],
             )
         )
+        estimates = {}
         for target, distance in by_source.get(source, ()):
-            if target not in current:
-                current[target] = distance
-                inserted += 1
+            if target not in current and math.isfinite(distance) and distance > 0:
+                estimates[target] = min(distance, estimates.get(target, math.inf))
+        current.update(estimates)
         for target, length in sorted(current.items()):
+            if target in estimates:
+                estimated_arcs.append(len(new_targets))
             new_targets.append(target)
             new_meters.append(length)
         new_offsets.append(len(new_targets))
-    print("[station] estimated interchange arcs added to transfers:", inserted)
-    return new_offsets, new_targets, new_meters
+    print(
+        "[station] estimated interchange arcs added to transfers:", len(estimated_arcs)
+    )
+    return new_offsets, new_targets, new_meters, estimated_arcs
 
 
 def build_walk_transfers(walking, stops, radius_m):
     started = time.monotonic()
     count = len(walking["nodes"])
+    terminals = set(walking.get("terminal_nodes", ()))
     stop_nodes = defaultdict(list)
     for index, stop in enumerate(stops):
         node = stop.get("walk_node", -1)
@@ -118,6 +120,8 @@ def build_walk_transfers(walking, stops, radius_m):
                     continue
                 for other_stop in stop_nodes.get(node, ()):
                     reached.append((other_stop, round(distance, 2)))
+                if node in terminals and node != source:
+                    continue
                 for edge in range(offsets[node], offsets[node + 1]):
                     next_node = to[edge]
                     next_distance = distance + weight[edge]
@@ -148,7 +152,7 @@ def build_walk_transfers(walking, stops, radius_m):
                 f"{elapsed:.1f}s",
             )
 
-    result_offsets, result_to, result_meters = merge_interchange_hints(
+    result_offsets, result_to, result_meters, estimated_arcs = merge_interchange_hints(
         result_offsets,
         result_to,
         result_meters,
@@ -161,97 +165,58 @@ def build_walk_transfers(walking, stops, radius_m):
         "arcs in",
         f"{time.monotonic()-started:.1f}s",
     )
-    return {"offsets": result_offsets, "to": result_to, "meters": result_meters}
-
-
-def check_moskvorechye_transfers(transfers, stops):
-    """Verify directed reachable street stops, not just weak connectivity."""
-    count = 0
-    for i, rail in enumerate(stops):
-        if rail["id"] not in MOSKVORECHYE_PLATFORM_IDS:
-            continue
-        matches = []
-        start, end = transfers["offsets"][i : i + 2]
-        for pos in range(start, end):
-            other = stops[transfers["to"][pos]]
-            if not (set(other.get("modes", ())) & SURFACE_MODES):
-                continue
-            if math.hypot(rail["x"] - other["x"], rail["y"] - other["y"]) > 700.0:
-                continue
-            matches.append((other["id"], round(transfers["meters"][pos])))
-        count += len(matches)
-        print(
-            "[station] Directed walking transfers FROM",
-            rail["id"],
-            "to nearby surface stops:",
-            len(matches),
-            flush=True,
-        )
-        for osm_id, meters in matches[:5]:
-            print("[station]   ->", osm_id, meters, "m", flush=True)
-    if count == 0:
-        print(
-            "[station] WARNING: still no directed platform-to-street path!", flush=True
-        )
-    else:
-        print("[station] DIRECTED CONNECTION PASS", flush=True)
-    return count > 0
+    return {
+        "offsets": result_offsets,
+        "to": result_to,
+        "meters": result_meters,
+        "estimated_arcs": estimated_arcs,
+    }
 
 
 def load_or_build_walk_transfers(
     cache_dir,
-    walking_source,
     walking,
     stops,
     radius_m,
     rebuild=False,
-    allow_private_station_ways=False,
 ):
     cache_dir.mkdir(parents=True, exist_ok=True)
-    filename = (
-        TRANSFERS_TEST_CACHE_NAME
-        if allow_private_station_ways
-        else TRANSFERS_CACHE_NAME
-    )
-    path = cache_dir / filename
-    source = Path(walking_source)
-    stamp = source.stat() if source.is_file() else None
-    source_key = (
-        [str(source.resolve()), stamp.st_size, stamp.st_mtime_ns] if stamp else None
-    )
-    fingerprint = hashlib.sha256()
-    for stop in stops:
-        fingerprint.update(
-            (str(stop["id"]) + ":" + str(stop.get("walk_node", -1)) + ";").encode(
-                "utf-8"
-            )
-        )
+    path = cache_dir / TRANSFERS_CACHE_NAME
+    # Only inputs actually consumed by transfer construction determine reuse.
     metadata = {
         "implementation": cache_implementation(),
-        "stop_fingerprint": fingerprint.hexdigest(),
-        "source": source_key,
+        "stop_fingerprint": content_fingerprint(
+            [[stop["id"], stop.get("walk_node", -1)] for stop in stops]
+        ),
+        "graph_sha256": content_fingerprint(
+            {
+                key: walking.get(key, [])
+                for key in (
+                    "nodes",
+                    "edges",
+                    "terminal_nodes",
+                    "interchange_hints",
+                )
+            }
+        ),
         "radius_m": radius_m,
-        "nodes": len(walking["nodes"]),
-        "edges": len(walking["edges"]),
     }
     if path.is_file() and not rebuild:
-        with gzip.open(path, "rt", encoding="ascii") as stream:
-            cached = json.load(stream)
-        if all(cached.get(key) == value for key, value in metadata.items()):
-            graph = cached["transfers"]
+        graph = read_graph_cache(path, metadata)
+        if isinstance(graph, dict):
+            offsets = graph.get("offsets", [])
+            targets = graph.get("to", [])
+            weights = graph.get("meters", [])
             if (
-                len(graph.get("offsets", ())) == len(stops) + 1
-                and graph["offsets"][-1] == len(graph.get("to", ()))
-                and len(graph["to"]) == len(graph.get("meters", ()))
+                len(offsets) == len(stops) + 1
+                and offsets[0] == 0
+                and offsets[-1] == len(targets) == len(weights)
+                and all(a <= b for a, b in zip(offsets, offsets[1:]))
             ):
                 print(f"Using cached walking transfers: {path}")
                 return graph
-        print("Walking transfer cache differs; rebuilding...")
+        print("Walking transfer cache invalid or changed; rebuilding...")
     graph = build_walk_transfers(walking, stops, radius_m)
-    content = {**metadata, "transfers": graph}
-    temp = path.with_suffix(".tmp.gz")
-    with gzip.open(temp, "wt", encoding="ascii", compresslevel=6) as stream:
-        json.dump(content, stream, ensure_ascii=True, separators=(",", ":"))
-    temp.replace(path)
+    write_graph_cache(path, metadata, graph)
     print(f"Saved walking transfer cache: {path}")
     return graph

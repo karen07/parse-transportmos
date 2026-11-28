@@ -1,69 +1,119 @@
-function unpackCompactPayload(data) {
-    function reader(bytes) {
-        let position = 0;
-        return {
-            unsigned() {
-                let result = 0;
-                let factor = 1;
-                for (let part = 0; part < 5; part++) {
-                    if (position >= bytes.length) {
-                        throw new Error('Truncated compact transport data');
-                    }
-                    const byte = bytes[position++];
-                    result += (byte & 127) * factor;
-                    if (byte < 128) return result;
-                    factor *= 128;
-                }
-                throw new Error('Invalid transport varint');
-            },
-            signed() {
-                const value = this.unsigned();
-                return value % 2 === 0 ? value / 2 : -(value + 1) / 2;
-            },
-            byte() {
-                if (position >= bytes.length) {
-                    throw new Error('Truncated transport geometry');
-                }
-                return bytes[position++];
-            },
-            complete() {
-                return position === bytes.length;
-            },
-        };
-    }
+function validCount(value, max) {
+    return Number.isSafeInteger(value) && value >= 0 && value <= max;
+}
 
+// A single checked reader, optimized for the common one- and two-byte values.
+function varintReader(bytes) {
+    let position = 0;
+    function byte() {
+        if (position >= bytes.length) throw new Error('Truncated compact transport data');
+        return bytes[position++];
+    }
+    function unsigned() {
+        let value = byte();
+        if (value < 128) return value;
+        let next = byte();
+        value = (value & 127) | ((next & 127) << 7);
+        if (next < 128) return value;
+        next = byte();
+        value |= (next & 127) << 14;
+        if (next < 128) return value;
+        next = byte();
+        value |= (next & 127) << 21;
+        if (next < 128) return value;
+        next = byte();
+        if (next > 15) throw new Error('Invalid transport varint');
+        return (value | (next << 28)) >>> 0;
+    }
+    return {
+        unsigned,
+        signed() {
+            const value = unsigned();
+            return (value >>> 1) ^ -(value & 1);
+        },
+        byte,
+        complete: () => position === bytes.length,
+    };
+}
+
+const integerSqrt = Math.sqrt;
+function edgeLengthPredictor(ax, ay, bx, by) {
+    const dx = bx - ax,
+        dy = by - ay;
+    const squared = dx * dx + dy * dy;
+    if (squared > 9007199254740991) return 0;
+    const root = integerSqrt(squared) | 0;
+    const exact = root * root > squared ? root - 1 : root;
+    return exact + (squared - exact * exact > exact ? 1 : 0);
+}
+
+function unpackCompactPayload(data) {
     const transfers = data.walk_transfers;
     if (transfers) {
-        if (transfers.format !== 'csr-delta-varint-cm' || !(transfers.arcs instanceof Uint8Array)) {
+        if (
+            transfers.format !== 'csr-column-varint-cm' ||
+            !['degrees', 'targets', 'weights'].every((key) => transfers[key] instanceof Uint8Array)
+        ) {
             throw new Error('Invalid transfer format');
         }
-        const input = reader(transfers.arcs);
+        if (
+            !Array.isArray(data.stops) ||
+            transfers.stop_count !== data.stops.length ||
+            !validCount(transfers.stop_count, transfers.degrees.length) ||
+            !validCount(
+                transfers.arc_count,
+                Math.min(transfers.targets.length, transfers.weights.length),
+            )
+        ) {
+            throw new Error('Invalid transfer metadata counts');
+        }
+        const degrees = varintReader(transfers.degrees);
+        const targets = varintReader(transfers.targets);
+        const weights = varintReader(transfers.weights);
         const offsets = new Uint32Array(transfers.stop_count + 1);
         const to = new Uint32Array(transfers.arc_count);
         const meters = new Float64Array(transfers.arc_count);
         let cursor = 0;
         for (let stop = 0; stop < transfers.stop_count; stop++) {
-            const degree = input.unsigned();
+            const degree = degrees.unsigned();
             if (degree > transfers.arc_count - cursor) {
                 throw new Error('Invalid walking transfer degree');
             }
             let previous = 0;
             for (let j = 0; j < degree; j++) {
-                const target = previous + input.unsigned();
+                const target = previous + targets.unsigned();
                 if (target >= transfers.stop_count) {
                     throw new Error('Invalid walking transfer target');
                 }
                 to[cursor] = target;
-                meters[cursor] = input.unsigned() / 100;
+                meters[cursor] = weights.unsigned() / 100;
                 previous = target;
                 cursor++;
             }
             offsets[stop + 1] = cursor;
         }
-        if (cursor !== transfers.arc_count || !input.complete()) {
+        if (
+            cursor !== transfers.arc_count ||
+            !degrees.complete() ||
+            !targets.complete() ||
+            !weights.complete()
+        ) {
             throw new Error('Invalid walking transfer count');
         }
-        data.walk_transfers = { offsets, to, meters };
+        const estimated = transfers.estimated_arcs;
+        if (
+            !Array.isArray(estimated) ||
+            estimated.some(
+                (value, i) =>
+                    !Number.isInteger(value) ||
+                    value < 0 ||
+                    value >= cursor ||
+                    (i > 0 && value <= estimated[i - 1]),
+            )
+        ) {
+            throw new Error('Invalid estimated transfer arcs');
+        }
+        data.walk_transfers = { offsets, to, meters, estimatedArcs: Uint32Array.from(estimated) };
     }
 
     const packed = data.route_geometries;
@@ -71,7 +121,10 @@ function unpackCompactPayload(data) {
         if (packed.format !== 'route-delta-varint-e7' || !(packed.data instanceof Uint8Array)) {
             throw new Error('Invalid geometry format');
         }
-        const input = reader(packed.data);
+        if (!validCount(packed.count, Math.floor(packed.data.length / 2))) {
+            throw new Error('Invalid geometry count');
+        }
+        const input = varintReader(packed.data);
         const geometries = [];
         for (let i = 0; i < packed.count; i++) {
             const type = input.byte();
@@ -79,6 +132,9 @@ function unpackCompactPayload(data) {
                 throw new Error('Invalid transport geometry type');
             }
             const count = input.unsigned();
+            if (!validCount(count, packed.data.length) || !count || (type === 1 && count !== 1)) {
+                throw new Error('Invalid geometry line count');
+            }
             const lines = [];
             for (let j = 0; j < count; j++) {
                 const pointCount = input.unsigned();
@@ -88,6 +144,9 @@ function unpackCompactPayload(data) {
                 for (let k = 0; k < pointCount; k++) {
                     lon += input.signed();
                     lat += input.signed();
+                    if (Math.abs(lon) > 1800000000 || Math.abs(lat) > 900000000) {
+                        throw new Error('Invalid geographic coordinate');
+                    }
                     line.push([lon / 10000000, lat / 10000000]);
                 }
                 lines.push(line);
@@ -102,7 +161,11 @@ function unpackCompactPayload(data) {
             throw new Error('Trailing transport geometry bytes');
         }
         if (data.routes) throw new Error('Geometry must be a separate resource');
+        if (!Array.isArray(packed.anchors) || packed.anchors.length !== geometries.length) {
+            throw new Error('Missing route geometry projections');
+        }
         data.geometries = geometries;
+        data.geometryAnchors = packed.anchors;
         delete data.route_geometries;
     }
 }
@@ -139,8 +202,13 @@ async function decodeTransportBytes(bytes) {
         data = JSON.parse(decoder.decode(bytes.subarray(12, cursor)));
         const allowed = new Set([
             'walking.nodes',
-            'walking.edges',
-            'walk_transfers.arcs',
+            'walking.edge_a',
+            'walking.edge_b',
+            'walking.edge_meters',
+            'walking.edge_dirs',
+            'walk_transfers.degrees',
+            'walk_transfers.targets',
+            'walk_transfers.weights',
             'route_geometries.data',
         ]);
         if (!Array.isArray(data.binary_sections)) throw new Error('Missing binary sections');
@@ -164,44 +232,36 @@ async function decodeTransportBytes(bytes) {
     if (data.walking) {
         const graph = data.walking;
         if (
-            graph.format !== 'delta-varint-dm' ||
-            !(graph.nodes instanceof Uint8Array) ||
-            !(graph.edges instanceof Uint8Array)
+            graph.format !== 'column-xor-varint-dm' ||
+            !['nodes', 'edge_a', 'edge_b', 'edge_meters', 'edge_dirs'].every(
+                (key) => graph[key] instanceof Uint8Array,
+            )
         ) {
             throw new Error('Invalid walking graph format');
         }
-        const reader = (bytes) => {
-            let position = 0;
-            return {
-                unsigned() {
-                    let result = 0;
-                    let factor = 1;
-                    for (let part = 0; part < 5; part++) {
-                        if (position >= bytes.length) {
-                            throw new Error('Truncated walking graph varint');
-                        }
-                        const byte = bytes[position++];
-                        result += (byte & 127) * factor;
-                        if (byte < 128) return result;
-                        factor *= 128;
-                    }
-                    throw new Error('Invalid walking graph varint');
-                },
-                signed() {
-                    const value = this.unsigned();
-                    return value % 2 === 0 ? value / 2 : -(value + 1) / 2;
-                },
-                byte() {
-                    if (position >= bytes.length) throw new Error('Missing graph direction');
-                    return bytes[position++];
-                },
-                complete() {
-                    return position === bytes.length;
-                },
-            };
-        };
-        const xy = reader(graph.nodes);
-        const arcs = reader(graph.edges);
+        if (
+            !Array.isArray(graph.terminal_nodes) ||
+            graph.terminal_nodes.some(
+                (node) => !Number.isInteger(node) || node < 0 || node >= graph.node_count,
+            ) ||
+            new Set(graph.terminal_nodes).size !== graph.terminal_nodes.length
+        ) {
+            throw new Error('Missing or invalid station terminals; rebuild the network');
+        }
+        if (
+            !validCount(graph.node_count, Math.floor(graph.nodes.length / 2)) ||
+            !validCount(
+                graph.edge_count,
+                Math.min(graph.edge_a.length, graph.edge_b.length, graph.edge_meters.length),
+            ) ||
+            graph.edge_dirs.length !== graph.edge_count
+        ) {
+            throw new Error('Invalid walking graph counts');
+        }
+        const xy = varintReader(graph.nodes);
+        const edgeA = varintReader(graph.edge_a);
+        const edgeB = varintReader(graph.edge_b);
+        const lengths = varintReader(graph.edge_meters);
         // Packed, transferable arrays avoid cloning millions of small JS arrays.
         const nodeXY = new Int32Array(graph.node_count * 2);
         const edgeAB = new Uint32Array(graph.edge_count * 2);
@@ -213,24 +273,36 @@ async function decodeTransportBytes(bytes) {
         for (let i = 0; i < graph.node_count; i++) {
             x += xy.signed();
             y += xy.signed();
+            if (x < -2147483648 || x > 2147483647 || y < -2147483648 || y > 2147483647) {
+                throw new Error('Walking coordinate overflow');
+            }
             nodeXY[2 * i] = x;
             nodeXY[2 * i + 1] = y;
         }
+        const validDirections = new Set([0, 1, 2, 3, 5, 11, 12, 13]);
         for (let i = 0; i < graph.edge_count; i++) {
-            const a = previousA + arcs.signed();
-            const b = a + arcs.signed();
-            const length = arcs.unsigned() / 10;
-            const direction = arcs.byte();
+            const a = previousA + edgeA.signed();
+            const b = a + edgeB.signed();
+            const direction = graph.edge_dirs[i];
             if (a < 0 || a >= graph.node_count || b < 0 || b >= graph.node_count) {
                 throw new Error('Walking graph edge references invalid node');
             }
+            if (!validDirections.has(direction)) {
+                throw new Error('Invalid walking direction');
+            }
             edgeAB[2 * i] = a;
             edgeAB[2 * i + 1] = b;
-            edgeLengths[i] = length;
+            const predicted = edgeLengthPredictor(
+                nodeXY[2 * a],
+                nodeXY[2 * a + 1],
+                nodeXY[2 * b],
+                nodeXY[2 * b + 1],
+            );
+            edgeLengths[i] = ((lengths.unsigned() ^ predicted) >>> 0) / 10;
             edgeDirs[i] = direction;
             previousA = a;
         }
-        if (!xy.complete() || !arcs.complete()) {
+        if (!xy.complete() || !edgeA.complete() || !edgeB.complete() || !lengths.complete()) {
             throw new Error('Trailing walking graph data');
         }
         data.walking = {
@@ -240,9 +312,66 @@ async function decodeTransportBytes(bytes) {
             edgeDirs,
             nodeCount: graph.node_count,
             edgeCount: graph.edge_count,
+            terminalNodes: graph.terminal_nodes,
         };
     }
     return data;
+}
+
+function validateNetwork(data) {
+    const { walking, stops, routes, walk_transfers: transfers } = data;
+    if (
+        !walking ||
+        !Array.isArray(stops) ||
+        !routes ||
+        Array.isArray(routes) ||
+        !transfers ||
+        transfers.offsets.length !== stops.length + 1
+    ) {
+        throw new Error('Invalid network metadata');
+    }
+    const stopNodes = new Set();
+    for (const stop of stops) {
+        if (
+            !Number.isInteger(stop.walk_node) ||
+            stop.walk_node < -1 ||
+            stop.walk_node >= walking.nodeCount ||
+            !Number.isFinite(stop.lat) ||
+            !Number.isFinite(stop.lon) ||
+            !Number.isFinite(stop.x) ||
+            !Number.isFinite(stop.y) ||
+            Math.abs(stop.lat) > 90 ||
+            Math.abs(stop.lon) > 180
+        ) {
+            throw new Error('Invalid stop metadata');
+        }
+        stopNodes.add(stop.walk_node);
+    }
+    const terminals = new Set(walking.terminalNodes);
+    for (const node of terminals) {
+        if (!stopNodes.has(node)) throw new Error('Terminal without stop');
+    }
+    for (let i = 0; i < walking.edgeCount; i++) {
+        const a = terminals.has(walking.edgeAB[i * 2]);
+        const b = terminals.has(walking.edgeAB[i * 2 + 1]);
+        if ((a || b) && ((a && b) || walking.edgeDirs[i] < 11)) {
+            throw new Error('Invalid terminal connector');
+        }
+    }
+    for (const route of Object.values(routes)) {
+        if (!Array.isArray(route.directions)) throw new Error('Invalid route directions');
+        for (const direction of route.directions) {
+            if (
+                !Array.isArray(direction.stops) ||
+                direction.stops.some((n) => !Number.isInteger(n) || n < 0 || n >= stops.length) ||
+                !Array.isArray(direction.edge_meters) ||
+                direction.edge_meters.length !== Math.max(0, direction.stops.length - 1) ||
+                direction.edge_meters.some((n) => n !== null && (!Number.isFinite(n) || n < 0))
+            ) {
+                throw new Error('Invalid route stop or distance metadata');
+            }
+        }
+    }
 }
 
 // Build adjacency off the UI thread; all three buffers are transferred.
@@ -296,7 +425,7 @@ self.onmessage = async (event) => {
             stage: 'FETCHING DATA',
             detail: 'Downloading the compressed transport graph...',
         });
-        const response = await fetch(url);
+        const response = await fetch(url, { cache: 'no-cache' });
         if (!response.ok) {
             throw new Error('HTTP ' + response.status + ' for ' + url);
         }
@@ -353,6 +482,7 @@ self.onmessage = async (event) => {
         if (!data.walking || !data.walk_transfers || !data.routes || !Array.isArray(data.stops)) {
             throw new Error('Missing required network data');
         }
+        validateNetwork(data);
         buildWalkingCSR(data.walking);
         const csrMs = Math.round(performance.now() - csrStarted);
         const transfer = [];

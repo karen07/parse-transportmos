@@ -3,15 +3,16 @@
 import gzip
 import hashlib
 import json
+import math
 import re
 import struct
-import urllib.error
-import urllib.request
+from array import array
 from pathlib import Path
 from urllib.parse import quote
 
 from .common import PROJECT_VERSION
 from .i18n import load_catalogs, publish_catalogs, render_default, wrap_html_lines
+from .vendor import publish_vendor
 
 # Standalone HTML/CSS/JavaScript source
 # Web UI lives in the web/ source tree. No JavaScript/CSS is embedded in Python.
@@ -36,10 +37,21 @@ def encode_signed_varint(output, value):
     encode_unsigned_varint(output, (value << 1) ^ (value >> 31))
 
 
+def edge_length_predictor(ax, ay, bx, by):
+    """Nearest integer chord in decimeters, or zero for huge deltas."""
+    dx, dy = bx - ax, by - ay
+    squared = dx * dx + dy * dy
+    if squared > 2**53 - 1:
+        return 0
+    root = math.isqrt(squared)
+    return root + (squared - root * root > root)
+
+
 def pack_walking_payload(data):
     walking = data["walking"]
     vertices = bytearray()
-    arcs = bytearray()
+    edge_a, edge_b, edge_meters, edge_dirs = (bytearray() for _ in range(4))
+    coordinates = array("i")
     previous_x = 0
     previous_y = 0
     for x, y in walking["nodes"]:
@@ -48,19 +60,33 @@ def pack_walking_payload(data):
         encode_signed_varint(vertices, next_x - previous_x)
         encode_signed_varint(vertices, next_y - previous_y)
         previous_x, previous_y = next_x, next_y
+        coordinates.extend((next_x, next_y))
     previous_a = 0
     for a, b, meters, direction in walking["edges"]:
-        encode_signed_varint(arcs, a - previous_a)
-        encode_signed_varint(arcs, b - a)
-        encode_unsigned_varint(arcs, round(meters * 10))
-        arcs.append(direction)
+        encode_signed_varint(edge_a, a - previous_a)
+        encode_signed_varint(edge_b, b - a)
+        weight = round(meters * 10)
+        if not 0 <= weight < 2**32:
+            raise ValueError("Invalid walking edge weight")
+        predicted = edge_length_predictor(
+            coordinates[2 * a],
+            coordinates[2 * a + 1],
+            coordinates[2 * b],
+            coordinates[2 * b + 1],
+        )
+        encode_unsigned_varint(edge_meters, weight ^ predicted)
+        edge_dirs.append(direction)
         previous_a = a
     encoded = {
-        "format": "delta-varint-dm",
+        "format": "column-xor-varint-dm",
         "node_count": len(walking["nodes"]),
         "edge_count": len(walking["edges"]),
+        "terminal_nodes": sorted(walking.get("terminal_nodes", ())),
         "nodes": bytes(vertices),
-        "edges": bytes(arcs),
+        "edge_a": bytes(edge_a),
+        "edge_b": bytes(edge_b),
+        "edge_meters": bytes(edge_meters),
+        "edge_dirs": bytes(edge_dirs),
     }
     return {**data, "walking": encoded}
 
@@ -74,36 +100,45 @@ def pack_transfers_payload(graph):
         raise ValueError("Transfer offsets must begin at zero")
     if offsets[-1] != len(targets) or len(targets) != len(meters):
         raise ValueError("Transfer CSR arrays have inconsistent lengths")
-    out = bytearray()
+    degrees, target_bytes, weight_bytes = (bytearray() for _ in range(3))
     stop_count = len(offsets) - 1
     for source in range(stop_count):
         first, last = offsets[source : source + 2]
         if not 0 <= first <= last <= len(targets):
             raise ValueError("Transfer CSR offsets are not sorted")
-        encode_unsigned_varint(out, last - first)
+        encode_unsigned_varint(degrees, last - first)
         previous = 0
         for index in range(first, last):
             target = targets[index]
             if not previous <= target < stop_count:
                 raise ValueError("Transfer targets must be sorted by stop")
-            encode_unsigned_varint(out, target - previous)
+            encode_unsigned_varint(target_bytes, target - previous)
             previous = target
             distance = meters[index]
             centimeters = round(distance * 100)
             if abs(centimeters / 100 - distance) > 0.0000001:
                 raise ValueError("Transfer distance would lose precision")
-            encode_unsigned_varint(out, centimeters)
+            encode_unsigned_varint(weight_bytes, centimeters)
+    estimated = graph["estimated_arcs"]
+    if any(type(i) is not int or not 0 <= i < len(targets) for i in estimated):
+        raise ValueError("Invalid estimated transfer arc")
+    if estimated != sorted(set(estimated)):
+        raise ValueError("Estimated transfer arcs must be sorted and unique")
     return {
-        "format": "csr-delta-varint-cm",
+        "estimated_arcs": estimated,
+        "format": "csr-column-varint-cm",
         "stop_count": stop_count,
         "arc_count": len(targets),
-        "arcs": bytes(out),
+        "degrees": bytes(degrees),
+        "targets": bytes(target_bytes),
+        "weights": bytes(weight_bytes),
     }
 
 
 def pack_route_geometry_payload(data):
     """Pack line geometry to 1e-7 degrees, about a centimeter at Moscow."""
     packed_routes = {}
+    anchors = []
     encoded = bytearray()
     count = 0
     for key, route in data["routes"].items():
@@ -115,6 +150,7 @@ def pack_route_geometry_payload(data):
         for direction in route["directions"]:
             compact_direction = dict(direction)
             compact_direction.pop("geometry_source", None)
+            projections = compact_direction.pop("geometry_anchors", None)
             # Keep roundtrip=yes! The browser needs it for topology-based
             # circle continuation.
             geometry = direction.get("geometry") or {}
@@ -137,6 +173,9 @@ def pack_route_geometry_payload(data):
                         encode_signed_varint(encoded, next_lon - previous_lon)
                         encode_signed_varint(encoded, next_lat - previous_lat)
                         previous_lon, previous_lat = next_lon, next_lat
+                if projections is None or len(projections) != len(direction["stops"]):
+                    raise ValueError("Missing route geometry projections")
+                anchors.append(projections)
                 compact_direction["geometry"] = count
                 count += 1
             directions.append(compact_direction)
@@ -145,6 +184,7 @@ def pack_route_geometry_payload(data):
     return packed_routes, {
         "format": "route-delta-varint-e7",
         "count": count,
+        "anchors": anchors,
         "data": bytes(encoded),
     }
 
@@ -168,8 +208,13 @@ def pack_html_payload(data):
 BINARY_MAGIC = b"TMAPDATA"
 BINARY_SECTIONS = (
     ("walking", "nodes"),
-    ("walking", "edges"),
-    ("walk_transfers", "arcs"),
+    ("walking", "edge_a"),
+    ("walking", "edge_b"),
+    ("walking", "edge_meters"),
+    ("walking", "edge_dirs"),
+    ("walk_transfers", "degrees"),
+    ("walk_transfers", "targets"),
+    ("walk_transfers", "weights"),
     ("route_geometries", "data"),
 )
 
@@ -200,7 +245,13 @@ def write_binary_network(packed, output_path):
     geometry = core.pop("route_geometries", None)
     geometry_filename = None
     if geometry is not None:
-        geometry_id = hashlib.sha256(geometry["data"]).hexdigest()
+        geometry_id = hashlib.sha256(
+            encode_binary_payload(
+                {
+                    "route_geometries": geometry,
+                }
+            )
+        ).hexdigest()
         core["geometry_id"] = geometry_id
         geometry_raw = encode_binary_payload(
             {
@@ -208,16 +259,13 @@ def write_binary_network(packed, output_path):
                 "route_geometries": geometry,
             }
         )
-        geometry_filename = (
-            output_path.stem + "-geometry-" + geometry_id[:16] + ".bin.gz"
-        )
+        geometry_filename = output_path.stem + "-geometry.bin.gz"
         compressed = gzip.compress(geometry_raw, compresslevel=9, mtime=0)
         write_atomic_bytes(output_path.with_name(geometry_filename), compressed)
         print(f"[build] route geometry: {len(compressed) / (1024 * 1024):.2f} MiB")
     raw = encode_binary_payload(core)
     compressed = gzip.compress(raw, compresslevel=9, mtime=0)
-    network_id = hashlib.sha256(raw).hexdigest()[:16]
-    data_filename = output_path.stem + "-network-" + network_id + ".bin.gz"
+    data_filename = output_path.stem + "-network.bin.gz"
     write_atomic_bytes(output_path.with_name(data_filename), compressed)
     print(f"[build] binary network: {len(compressed) / (1024 * 1024):.2f} MiB")
     return data_filename, geometry_filename
@@ -247,7 +295,11 @@ def publish_boot_svg(cache_dir, output_path):
 
 
 def render_page(
-    output_path, initial_walk_minutes, walk_speed, initial_opacity, catalogs=None
+    output_path,
+    initial_walk_minutes,
+    walk_speed,
+    initial_opacity,
+    catalogs=None,
 ):
     """Render and validate HTML without reading or building any transport data."""
     if catalogs is None:
@@ -322,6 +374,11 @@ def build_html(
         config = json.loads(config_path.read_text(encoding="ascii"))
         data_filename = config["data_file"]
         geometry_filename = config["geometry_file"]
+        if (data_filename, geometry_filename) != (
+            base + "-network.bin.gz",
+            base + "-geometry.bin.gz",
+        ):
+            raise ValueError("Run a full build for stable resource filenames")
         for name in (data_filename, geometry_filename):
             if not name or Path(name).name != name or not name.endswith(".bin.gz"):
                 raise ValueError(
@@ -334,6 +391,20 @@ def build_html(
                     raise ValueError(
                         "Run a full build to generate current binary resources"
                     )
+                header_size = struct.unpack("<I", stream.read(4))[0]
+                header = json.loads(stream.read(header_size))
+                if name == data_filename:
+                    if (
+                        header.get("walking", {}).get("format")
+                        != "column-xor-varint-dm"
+                        or header.get("walk_transfers", {}).get("format")
+                        != "csr-column-varint-cm"
+                    ):
+                        raise ValueError(
+                            "Run a full build for the current graph format"
+                        )
+                elif "anchors" not in header.get("route_geometries", {}):
+                    raise ValueError("Run a full build for route geometry projections")
 
     origin_lon, origin_lat = data["origin"]
     grid_size = data["grid_size"]
@@ -353,13 +424,20 @@ def build_html(
     js_filename = base + ".js"
     css_filename = base + ".css"
     data_worker_filename = base + "-data-worker.js"
-    maplibre_worker_filename = base + "-maplibre-worker.js"
+    maplibre_worker_filename = "vendor/maplibre/maplibre-gl-csp-worker.js"
+    vendor_files = publish_vendor(cache_dir, output_path.parent, write_atomic_bytes)
     config_filename = base + "-config.json"
     from .major_roads import (
         CENTER_LAT,
         CENTER_LON,
         METERS_PER_DEGREE_LON,
         VIEW_X_METERS,
+    )
+
+    modules = sorted(
+        source
+        for directory in ("routing", "rendering", "ui")
+        for source in (WEB_SOURCE_DIR / directory).glob("*.js")
     )
 
     # The language bootstrap and critical CSS are inlined before first paint.
@@ -374,6 +452,7 @@ def build_html(
         "geometry_file": geometry_filename,
         "data_worker_file": data_worker_filename,
         "maplibre_worker_file": maplibre_worker_filename,
+        "vendor_files": vendor_files,
         "walk_speed": walk_speed,
         "grid_size": grid_size,
         "origin_lon": origin_lon,
@@ -382,13 +461,17 @@ def build_html(
         "initial_walk_minutes": initial_walk_minutes,
         "initial_opacity": initial_circle_opacity,
     }
-    result = render_page(
-        output_path, initial_walk_minutes, walk_speed, initial_circle_opacity, catalogs
-    )
     publish_boot_svg(Path(cache_dir), output_path)
+    icon_assets = Path(__file__).resolve().parents[1] / "assets"
+    result = render_page(
+        output_path,
+        initial_walk_minutes,
+        walk_speed,
+        initial_circle_opacity,
+        catalogs,
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    icon_assets = Path(__file__).resolve().parents[1] / "assets"
     for name in (
         "favicon.svg",
         "favicon.ico",
@@ -412,36 +495,14 @@ def build_html(
     for destination, source in static_assets.items():
         content = (WEB_SOURCE_DIR / source).read_bytes()
         write_atomic_bytes(output_path.with_name(destination), content)
+    for source in modules:
+        relative = source.relative_to(WEB_SOURCE_DIR)
+        write_atomic_bytes(output_path.parent / relative, source.read_bytes())
     for theme in ("light", "dark"):
         filename = theme + ".json"
         content = (WEB_SOURCE_DIR / "styles" / filename).read_bytes()
         write_atomic_bytes(output_path.parent / "styles" / filename, content)
     publish_catalogs(output_path.parent / "i18n", catalogs, write_atomic_bytes)
-    # Prefer to vendor the official matching CSP worker once at build time.
-    # If unavailable, fall back to a same-origin shim importing from the
-    # same unpkg origin that already serves MapLibre's main JS bundle.
-    csp_worker_path = output_path.with_name(maplibre_worker_filename)
-    if not csp_worker_path.is_file() or csp_worker_path.stat().st_size < 100000:
-        url = "https://unpkg.com/maplibre-gl@4.7.1/dist/" "maplibre-gl-csp-worker.js"
-        try:
-            request = urllib.request.Request(
-                url, headers={"User-Agent": "transport-map-static-builder"}
-            )
-            with urllib.request.urlopen(request, timeout=8) as response:
-                content = response.read(2 * 1024 * 1024 + 1)
-            if not 100000 < len(content) < 2 * 1024 * 1024:
-                raise ValueError("Unexpected MapLibre CSP worker size")
-            write_atomic_bytes(csp_worker_path, content)
-            print("[build] vendored MapLibre 4.7.1 CSP worker", flush=True)
-        except (OSError, ValueError, urllib.error.URLError) as error:
-            print("[build] MapLibre worker download unavailable:", error)
-            print("[build] using CDN-backed same-origin shim", flush=True)
-            maplibre_shim = (
-                "// Same-origin MapLibre CSP Worker for worker-src 'self'.\n"
-                'importScripts("https://unpkg.com/maplibre-gl@4.7.1/'
-                'dist/maplibre-gl-csp-worker.js");\n'
-            )
-            write_atomic_bytes(csp_worker_path, maplibre_shim.encode("ascii"))
     print(
         "[build] web assets:",
         ", ".join(

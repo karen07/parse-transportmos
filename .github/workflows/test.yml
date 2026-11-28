@@ -1,0 +1,51 @@
+name: Test transport map
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  fast:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Fast regression tests
+        run: tests/run.sh fast
+      - name: Synthetic routing benchmark
+        run: node --experimental-default-type=module tests/benchmark.mjs benchmark.json
+      - name: Benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: routing-benchmark
+          path: benchmark.json
+  osm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install OSM parser in isolated environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/osm-venv"
+          "$RUNNER_TEMP/osm-venv/bin/python" -m pip install osmium
+      - name: Real OSM extraction and parser regression
+        run: |
+          "$RUNNER_TEMP/osm-venv/bin/python" -c 'import osmium'
+          "$RUNNER_TEMP/osm-venv/bin/python" -m unittest discover -s tests -p test_osm_parser.py -v
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Chromium end-to-end tests
+        run: tests/run.sh browser
+      - name: Browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-diagnostics
+          path: tests/.artifacts/
+          if-no-files-found: ignore

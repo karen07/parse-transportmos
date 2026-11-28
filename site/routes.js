@@ -1,69 +1,27 @@
+import { readShareState, writeShareState } from './ui/share-state.js';
+import { createLocationRequest } from './ui/location.js';
+import { zoomFade } from './rendering/detail.js';
+import { createCoverageRenderer } from './rendering/coverage.js';
+import { createCoverageEngine } from './routing/coverage.js';
+import { cacheGetRecent, cacheSetBounded } from './routing/cache.js';
+import {
+    legParts,
+    legStartStopIndex,
+    legEndStopIndex,
+    relationKey,
+    stopAllowsBoarding,
+    stopAllowsAlighting,
+} from './routing/legs.js';
+import { createWalkingRouter, WALK_APPROX_SNAP_METERS } from './routing/walking.js';
+import { createRouteGeometry } from './rendering/geometry.js';
+import { createDeferredGeometry } from './rendering/deferred-geometry.js';
+import { createItineraryOrdering } from './routing/itinerary-order.js';
+import { createRaptorEngine } from './routing/raptor.js';
+import { createReachabilitySearch } from './routing/reachability.js';
+import { createContinuationPolicy } from './routing/continuations.js';
+import { createTravelMetrics, MODE_DISTANCE_FACTORS } from './routing/metrics.js';
+
 let transportConfig = null;
-
-// The address bar is the shareable state. Unknown query parameters are preserved.
-function readShareState(params) {
-    function number(key, min, max) {
-        const raw = params.get(key);
-        if (raw === null || !/^-?\d+(?:\.\d+)?$/.test(raw)) return null;
-        const value = Number(raw);
-        return Number.isFinite(value) && value >= min && value <= max ? value : null;
-    }
-    function point(latKey, lonKey) {
-        const lat = number(latKey, -90, 90);
-        const lon = number(lonKey, -180, 180);
-        return lat === null || lon === null ? null : { lat, lon };
-    }
-    function integer(key, min, max) {
-        const value = number(key, min, max);
-        return Number.isInteger(value) ? value : null;
-    }
-    const modes = params.get('modes');
-    const allowedModes = ['bus', 'tram', 'trolleybus', 'metro', 'mcc', 'rail'];
-    const modeList = modes === null ? null : modes === '' ? [] : modes.split(',');
-    const time = params.get('time') === 'unlimited' ? 185 : integer('time', 0, 185);
-    const origin = point('lat', 'lon');
-    return {
-        origin,
-        target: origin ? point('to_lat', 'to_lon') : null,
-        modes: modeList && modeList.every((mode) => allowedModes.includes(mode)) ? modeList : null,
-        walk: integer('walk', 1, 15),
-        transfers: integer('transfers', 0, 2),
-        time: time !== null && time % 5 === 0 ? time : null,
-        opacity: integer('opacity', 0, 100),
-        panel: integer('panel', 0, 1),
-        alternative: integer('alternative', 0, 7) ?? 0,
-        focus: params.get('route'),
-        tier: integer('tier', 0, 2),
-    };
-}
-
-function writeShareState(url, state) {
-    const params = url.searchParams;
-    function set(key, value) {
-        if (value === null || value === undefined) params.delete(key);
-        else params.set(key, String(value));
-    }
-    function point(latKey, lonKey, value) {
-        set(latKey, value ? value.lat.toFixed(6) : null);
-        set(lonKey, value ? value.lon.toFixed(6) : null);
-    }
-    point('lat', 'lon', state.origin);
-    point('to_lat', 'to_lon', state.target);
-    // Camera position is never part of the shared state.
-    for (const key of ['map_lat', 'map_lon', 'zoom']) params.delete(key);
-    set('modes', state.modes.join(','));
-    set('walk', state.walk);
-    set('transfers', state.transfers);
-    set('time', state.time === 185 ? 'unlimited' : state.time);
-    set('opacity', state.opacity);
-    set('panel', state.panel);
-    set('lang', state.lang);
-    set('theme', state.theme);
-    set('alternative', state.target ? state.alternative : null);
-    set('route', state.origin && !state.target ? state.focus?.routeKey : null);
-    set('tier', state.origin && !state.target ? state.focus?.transferCount : null);
-    return url;
-}
 
 function loadExternalScript(url, isLoaded) {
     return new Promise((resolve, reject) => {
@@ -110,8 +68,7 @@ async function loadMapStyles() {
     await Promise.all(
         ['light', 'dark'].map(async (theme) => {
             const url = new URL('styles/' + theme + '.json', document.baseURI);
-            url.searchParams.set('v', transportConfig.version);
-            const response = await fetch(url);
+            const response = await fetch(url, { cache: 'no-cache' });
             if (!response.ok) throw new Error('Map style HTTP ' + response.status);
             const style = await response.json();
             localizeMapStyle(style);
@@ -122,19 +79,13 @@ async function loadMapStyles() {
 }
 
 async function loadMapLibraries() {
-    await loadExternalScript('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', () => !!window.L);
-    await loadExternalScript(
-        'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl-csp.js',
-        () => !!window.maplibregl,
-    );
+    await loadExternalScript('vendor/leaflet/leaflet.js', () => !!window.L);
+    await loadExternalScript('vendor/maplibre/maplibre-gl-csp.js', () => !!window.maplibregl);
     // v4 CSP bundle with a same-origin classic Worker: no blob: exception.
     window.maplibregl.setWorkerUrl(
         new URL(transportConfig.maplibre_worker_file, document.baseURI).href,
     );
-    await loadExternalScript(
-        'https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/' + 'leaflet-maplibre-gl.js',
-        () => !!window.L.maplibreGL,
-    );
+    await loadExternalScript('vendor/bridge/leaflet-maplibre-gl.js', () => !!window.L.maplibreGL);
 }
 
 const RAIL_ROUTE_MIN_ZOOM = 12.0;
@@ -142,98 +93,11 @@ const SURFACE_ROUTE_MIN_ZOOM = 13.5;
 const STOP_MIN_ZOOM = 15.0;
 const ROUTE_LABEL_MIN_ZOOM = 15.5;
 
-function zoomFade(zoom, minimum) {
-    return Math.max(0, Math.min(1, zoom - minimum));
-}
-
-function coverageWidthForZoom(zoom) {
-    const stops = [
-        [11, 10],
-        [12, 8],
-        [13, 6],
-        [14, 5],
-        [15, 4],
-        [16, 3],
-    ];
-    if (zoom <= stops[0][0]) return stops[0][1];
-    for (let i = 1; i < stops.length; ++i) {
-        const [z, width] = stops[i];
-        if (zoom <= z) {
-            const [prevZ, prevWidth] = stops[i - 1];
-            return prevWidth + ((width - prevWidth) * (zoom - prevZ)) / (z - prevZ);
-        }
-    }
-    return 3;
-}
 const ROUTE_LINE_WIDTHS = [3.2, 2.2, 1.7];
 const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
 
 // One-shot browser geolocation. Invalidating the token ignores callbacks from
 // a request superseded by a manual selection or a second button press.
-function createLocationRequest({ geolocation, secure, status, onLocation }) {
-    let generation = 0;
-    let pending = false;
-    function cancel() {
-        ++generation;
-        pending = false;
-        status(null);
-    }
-    function toggle() {
-        if (pending) {
-            cancel();
-            return;
-        }
-        if (!secure) {
-            status('locationInsecure');
-            return;
-        }
-        if (!geolocation || typeof geolocation.getCurrentPosition !== 'function') {
-            status('locationUnsupported');
-            return;
-        }
-        const token = ++generation;
-        pending = true;
-        status('locationPending');
-        const finish = (callback) => (value) => {
-            if (!pending || token !== generation) return;
-            pending = false;
-            callback(value);
-        };
-        const success = finish(({ coords }) => {
-            const { latitude, longitude, accuracy } = coords;
-            if (
-                !Number.isFinite(latitude) ||
-                Math.abs(latitude) > 90 ||
-                !Number.isFinite(longitude) ||
-                Math.abs(longitude) > 180 ||
-                !Number.isFinite(accuracy) ||
-                accuracy < 0
-            ) {
-                status('locationUnavailable');
-                return;
-            }
-            status('locationFound', { meters: Math.ceil(accuracy) });
-            onLocation({ lat: latitude, lng: longitude, accuracy });
-        });
-        const failure = finish((error) => {
-            status(
-                { 1: 'locationDenied', 2: 'locationUnavailable', 3: 'locationTimeout' }[
-                    error.code
-                ] || 'locationUnavailable',
-            );
-        });
-        try {
-            geolocation.getCurrentPosition(success, failure, {
-                enableHighAccuracy: true,
-                maximumAge: 0,
-                timeout: 15000,
-            });
-        } catch (error) {
-            failure({ code: error.name === 'SecurityError' ? 1 : 2 });
-        }
-    }
-    return { toggle, cancel };
-}
 
 (async () => {
     const initialShare = readShareState(new URL(location.href).searchParams);
@@ -241,14 +105,20 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     console.info('[map] BOOT START');
     // Read the tiny generated configuration before starting the expensive work.
     const configUrl = document.querySelector('meta[name="transport-config"]').content;
-    const configResponse = await fetch(new URL(configUrl, document.baseURI));
+    const configResponse = await fetch(new URL(configUrl, document.baseURI), { cache: 'no-cache' });
     if (!configResponse.ok) {
         throw new Error('Failed to load site config: HTTP ' + configResponse.status);
     }
     transportConfig = await configResponse.json();
+    if (
+        transportConfig.version !==
+        document.querySelector('meta[name="application-version"]').content
+    ) {
+        throw new Error('Inconsistent site assets; reload the page');
+    }
     // Library scripts and large compressed network payload load concurrently.
     const [data, , mapStyles] = await Promise.all([
-        loadTransportData(),
+        loadTransportData(transportConfig),
         loadMapLibraries(),
         loadMapStyles(),
     ]);
@@ -284,10 +154,8 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         mcd: 5.0,
         train: 8.0,
     };
-    const ROUGH_STOP_MIN = 1.4;
     const WALK_PREFERENCE_EXTRA = 0.8;
     const MAX_EVIDENCE_PER_PATH = 4;
-    const MAX_TRANSFER_EXTENSION_OPTIONS = 2;
     const MAX_TRIP_ALTERNATIVES = 8;
     const RAPTOR_ROUNDS = 3;
     const MAX_RAPTOR_ONBOARD_LABELS = 6;
@@ -306,56 +174,43 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     const routes = data.routes;
     // Geometry is not needed by RAPTOR or the walking wave. Fetch once when
     // a visible route, focused route, or destination itinerary needs it.
-    let geometryState = transportConfig.geometry_file ? 'deferred' : 'ready';
-    let geometryPromise = null;
-    function ensureRouteGeometry() {
-        if (geometryState === 'ready' || geometryState === 'failed') return Promise.resolve();
-        if (geometryPromise) return geometryPromise;
-        geometryState = 'loading';
-        geometryPromise = new Promise((resolve, reject) => {
-            const worker = new Worker(new URL(transportConfig.data_worker_file, document.baseURI));
-            worker.onmessage = ({ data: message }) => {
-                if (message.type !== 'ready' && message.type !== 'error') return;
-                worker.terminate();
-                if (message.type === 'error') reject(new Error(message.message));
-                else resolve(message.data);
-            };
-            worker.onerror = (event) => {
-                worker.terminate();
-                reject(new Error(event.message || 'Geometry Worker failed'));
-            };
-            worker.postMessage({
-                url: new URL(transportConfig.geometry_file, document.baseURI).href,
-                geometryOnly: true,
-            });
-        })
-            .then((payload) => {
-                if (payload.geometry_id !== data.geometry_id)
-                    throw new Error('Geometry version mismatch');
-                const assignments = [];
-                for (const route of Object.values(routes)) {
-                    for (const direction of route.directions) {
-                        if (typeof direction.geometry !== 'number') continue;
-                        const shape = payload.geometries[direction.geometry];
-                        if (!shape) throw new Error('Unknown geometry index');
-                        assignments.push([direction, shape]);
-                    }
-                }
-                for (const [direction, shape] of assignments) direction.geometry = shape;
-                geometryState = 'ready';
-            })
-            .catch((error) => {
-                // The same explicit stop-chain fallback as incomplete OSM geometry.
-                geometryState = 'failed';
-                console.error('[map] Geometry unavailable; using stop chains', error);
-                showLocationStatus('geometryUnavailable');
-            })
-            .finally(() => {
-                scheduleRoutePaint();
-                profileCheckIdle();
-            });
-        return geometryPromise;
-    }
+    const geometryLoader = createDeferredGeometry({
+        available: !!transportConfig.geometry_file,
+        load: () =>
+            new Promise((resolve, reject) => {
+                const worker = new Worker(
+                    new URL(transportConfig.data_worker_file, document.baseURI),
+                );
+                worker.onmessage = ({ data: message }) => {
+                    if (message.type !== 'ready' && message.type !== 'error') return;
+                    worker.terminate();
+                    if (message.type === 'error') reject(new Error(message.message));
+                    else resolve(message.data);
+                };
+                worker.onerror = (event) => {
+                    worker.terminate();
+                    reject(new Error(event.message || 'Geometry Worker failed'));
+                };
+                worker.postMessage({
+                    url: new URL(transportConfig.geometry_file, document.baseURI).href,
+                    geometryOnly: true,
+                });
+            }),
+        install: (payload) => routeGeometry.installGeometry(payload, data.geometry_id),
+        onReady: () => {
+            routePaintGeometryCache.clear();
+            redrawProgressiveRoutes();
+        },
+        onError: (error) => {
+            console.error('[map] Geometry unavailable; using stop chains', error);
+            showLocationStatus('geometryUnavailable');
+        },
+        onSettled: () => {
+            scheduleRoutePaint();
+            checkRenderIdle();
+        },
+    });
+    const ensureRouteGeometry = geometryLoader.ensure;
 
     const modeInputs = Array.from(document.querySelectorAll('.mode-input'));
     if (initialShare.modes !== null) {
@@ -442,6 +297,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     let runProfile = null;
     let runSerial = 0;
     const PROFILE_HEARTBEAT_MS = 5000;
+    const verboseProfile = new URLSearchParams(location.search).get('profile') === '1';
 
     function profileElapsed(p) {
         return Math.round(performance.now() - p.started);
@@ -449,7 +305,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
 
     function canvasAllocation() {
         const bytes = (canvas) => canvas.width * canvas.height * 4;
-        const coverage = [coverageCanvas, ...coverageCanvases].reduce((n, c) => n + bytes(c), 0);
+        const coverage = coverageRenderer.bytes();
         const routes = [...routeCanvases, routeLabelCanvas].reduce((n, c) => n + bytes(c), 0);
         const stops = bytes(stopCanvas);
         return { coverage, routes, stops, total: coverage + routes + stops };
@@ -486,24 +342,19 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                 routeLabels: zoomFade(map.getZoom(), ROUTE_LABEL_MIN_ZOOM),
             },
             transportDone: p.searchDone,
-            geometryState,
+            geometryState: geometryLoader.state,
             wave: walk,
-            walkingLines: [0, 1, 2, 3].map((tier) => coverageLinesForTier(tier).length),
-            walkingPaintPending: coverageCursor.map(
-                (position, tier) => coverageLinesForTier(tier).length - position,
-            ),
-            dirtyCoverageTiles: coverageMasksDirty ? 1 : 0,
-            coverageComposites: coverageCompositeCount,
+            ...coverageRenderer.snapshot(),
             routeEdges: routeQueueCounts(),
             routePaintPending: routeQueueCounts(true, true),
             routePaintDeferred: routeQueueCounts(true, false),
             stopCount: displayedStopIndexes.size,
             visibleStopCount: visibleStopIndexes.size,
             canvasBytesEstimate: canvasAllocation(),
-            walkingIndex: walkSegmentGrid
+            walkingIndex: walkingRouter.getGrid()
                 ? {
-                      type: walkSegmentGrid.dense ? 'csr' : 'sparse',
-                      bytes: walkSegmentGrid.bytes,
+                      type: walkingRouter.getGrid().dense ? 'csr' : 'sparse',
+                      bytes: walkingRouter.getGrid().bytes,
                   }
                 : null,
             cacheEntries: {
@@ -519,19 +370,19 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
             cpuMs: { ...p.cpu },
             frames: { ...p.frames },
             evidenceEvents: p.evidenceEvents,
+            raptorPruned: Object.fromEntries(
+                Object.entries(raptorPruned).map(([key, count]) => [
+                    key,
+                    count - (p.prunedBefore[key] || 0),
+                ]),
+            ),
             longTasks: { ...p.longTasks },
         };
     }
 
-    function profilePending(p) {
+    function renderPending(p) {
         if (!p.searchDone || !p.wave || !p.wave.idle()) return true;
-        if (
-            hasUnpaintedCoverage() ||
-            coveragePaintFrame !== null ||
-            coverageViewFrame !== null ||
-            coverageZooming
-        )
-            return true;
+        if (coverageRenderer.pending()) return true;
         if (routePaintFrame !== null || routeViewFrame !== null || routeCanvasZooming) return true;
         if (hasPendingRoutePaint()) return true;
         if (
@@ -566,16 +417,18 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         }
     }
 
-    function profileFinish(p) {
-        if (p !== runProfile || p.finished || profilePending(p)) return;
+    function finishRenderWhenIdle(p) {
+        if (p !== runProfile || p.finished || renderPending(p)) return;
         if (p.finalFrame) return;
         // Wait for the browser to present the final completed Canvas frame.
         p.finalFrame = requestAnimationFrame(() => {
             p.finalFrame = null;
-            if (p !== runProfile || p.finished || profilePending(p)) return;
+            if (p !== runProfile || p.finished || renderPending(p)) return;
             p.finished = true;
             clearInterval(p.timer);
             if (p.longTaskObserver) p.longTaskObserver.disconnect();
+            if (!selectedRouteFocus && coverageRenderer.hasResult())
+                basePresentationKey = selectionKey();
             const report = {
                 applicationVersion: transportConfig.version,
                 run: p.serial,
@@ -596,21 +449,22 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                 longTasks: p.longTasks,
             };
             window.transportLastProfile = report;
-            if (!selectedRouteFocus && coverageState) basePresentationKey = selectionKey();
             setTiming(() =>
                 transportI18n.t('resultsDone', {
                     result: (report.resultsReadyMs / 1000).toFixed(1),
                     total: (report.totalWallMs / 1000).toFixed(1),
                 }),
             );
-            console.info('[map] FULLY IDLE', report.totalWallMs + ' ms');
-            console.table(p.phases);
-            console.info('[map] FINAL REPORT (copy window.transportLastProfile)', report);
+            if (verboseProfile) {
+                console.info('[map] FULLY IDLE', report.totalWallMs + ' ms');
+                console.table(p.phases);
+                console.info('[map] FINAL REPORT (copy window.transportLastProfile)', report);
+            }
         });
     }
 
-    function profileCheckIdle() {
-        if (runProfile && runProfile.searchDone) profileFinish(runProfile);
+    function checkRenderIdle() {
+        if (runProfile && runProfile.searchDone) finishRenderWhenIdle(runProfile);
     }
 
     function profileMarkPaint(name, elapsed, count = 0) {
@@ -621,9 +475,9 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         p.frames[name + 'Items'] = (p.frames[name + 'Items'] || 0) + count;
         if (!p.firstVisible[name] && count > 0) {
             p.firstVisible[name] = profileElapsed(p);
-            console.info('[map] FIRST', name, p.firstVisible[name] + ' ms');
+            if (verboseProfile) console.info('[map] FIRST', name, p.firstVisible[name] + ' ms');
         }
-        if (p.searchDone) profileFinish(p);
+        if (p.searchDone) finishRenderWhenIdle(p);
     }
 
     function profilePhaseStart(name) {
@@ -631,7 +485,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         if (!p || p.finished) return;
         p.currentPhase = name;
         p.active[name] = performance.now();
-        console.info('[map] START', name, '+' + profileElapsed(p) + ' ms');
+        if (verboseProfile) console.info('[map] START', name, '+' + profileElapsed(p) + ' ms');
         profileUpdateStatus(p);
     }
 
@@ -642,7 +496,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         delete p.active[name];
         const elapsed = Math.round(performance.now() - started);
         p.phases.push({ phase: name, wallMs: elapsed, details: details || '' });
-        console.info('[map] DONE', name, elapsed + ' ms', details || '');
+        if (verboseProfile) console.info('[map] DONE', name, elapsed + ' ms', details || '');
         profileUpdateStatus(p);
     }
 
@@ -653,7 +507,13 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         if (p.longTaskObserver) p.longTaskObserver.disconnect();
         if (p.finalFrame !== null) cancelAnimationFrame(p.finalFrame);
         p.finished = true;
-        console.info('[map] ABORT', reason, '+' + profileElapsed(p) + ' ms', profileSnapshot(p));
+        if (verboseProfile)
+            console.info(
+                '[map] ABORT',
+                reason,
+                '+' + profileElapsed(p) + ' ms',
+                profileSnapshot(p),
+            );
         setTiming(() => transportI18n.t('stopped', { reason: transportI18n.label(reason) }));
         runProfile = null;
     }
@@ -674,6 +534,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
             cpu: {},
             frames: {},
             evidenceEvents: 0,
+            prunedBefore: { ...raptorPruned },
             firstVisible: {},
             settings: {
                 walkMinutes,
@@ -683,7 +544,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                 start: [selectedPoint.lat, selectedPoint.lon],
             },
             timer: null,
-            longTasks: { count: 0, totalMs: 0, maxMs: 0 },
+            longTasks: { measured: false, count: 0, totalMs: 0, maxMs: 0 },
             longTaskObserver: null,
         };
         runProfile = p;
@@ -691,7 +552,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
             if (!runProfile || runProfile.finished) return null;
             return profileSnapshot(runProfile);
         };
-        if (typeof PerformanceObserver === 'function') {
+        if (verboseProfile && typeof PerformanceObserver === 'function') {
             try {
                 p.longTaskObserver = new PerformanceObserver((list) => {
                     for (const entry of list.getEntries()) {
@@ -702,19 +563,19 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                     }
                 });
                 p.longTaskObserver.observe({ entryTypes: ['longtask'] });
+                p.longTasks.measured = true;
             } catch (_) {
                 p.longTaskObserver = null;
             }
         }
         window.transportLastProfile = null;
-        console.info('[map] RUN', p.serial, 'START', p.settings);
+        if (verboseProfile) console.info('[map] RUN', p.serial, 'START', p.settings);
         setTiming(() => TEXT.preparing);
         p.timer = setInterval(() => {
             if (p !== runProfile || p.finished) return;
-            const snap = profileSnapshot(p);
-            console.info('[map] STILL WORKING', snap);
+            if (verboseProfile) console.info('[map] STILL WORKING', profileSnapshot(p));
             profileUpdateStatus(p);
-            profileFinish(p);
+            finishRenderWhenIdle(p);
         }, PROFILE_HEARTBEAT_MS);
         return p;
     }
@@ -729,10 +590,8 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     let suppressMapClickUntil = 0;
     let displayedStopIndexes = new Set();
     // Stop dots use one Canvas, not one Leaflet object per stop.
-    const directionShapeCache = new WeakMap();
     const routePaintGeometryCache = new Map();
     const ROUTE_PAINT_GEOMETRY_LIMIT = 4096;
-    const routeLegTraversalCache = new Map();
     const boardingOptionsCache = new Map();
     const routeEdgeMetricsCache = new Map();
     const reachabilitySearchCache = new Map();
@@ -741,20 +600,6 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     const ITINERARY_CACHE_LIMIT = 16;
     const WALK_POINT_CACHE_LIMIT = 12;
 
-    function cacheGetRecent(cache, key) {
-        const value = cache.get(key);
-        if (value !== undefined) {
-            cache.delete(key);
-            cache.set(key, value);
-        }
-        return value;
-    }
-
-    function cacheSetBounded(cache, key, value, limit) {
-        cache.delete(key);
-        cache.set(key, value);
-        while (cache.size > limit) cache.delete(cache.keys().next().value);
-    }
     let travelRenderTimer = null;
 
     const map = L.map('map', {
@@ -875,19 +720,6 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     const baseMapReady = waitForBaseMapReady(vectorMapLayer);
     // Attach the rejection handler immediately even if other initialization is slow.
     baseMapReady.catch(() => {});
-
-    // Paint opaque tiers offscreen, then composite one translucent output.
-    // A pixel belongs to the smallest transfer tier, never a blend of tiers.
-    const coverageCanvas = document.createElement('canvas');
-    coverageCanvas.style.position = 'absolute';
-    coverageCanvas.style.pointerEvents = 'none';
-    coverageCanvas.style.display = 'block';
-    map.getPane('coveragePane').appendChild(coverageCanvas);
-    const coverageContext = coverageCanvas.getContext('2d', { alpha: true });
-    const coverageCanvases = Array.from({ length: 4 }, () => document.createElement('canvas'));
-    const coverageContexts = coverageCanvases.map((canvas) =>
-        canvas.getContext('2d', { alpha: true }),
-    );
 
     const themedRouteKeys = new WeakMap();
     const routeOutlineLayers = L.layerGroup().addTo(map);
@@ -1069,41 +901,37 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     ) {
         throw new Error('Missing packed pedestrian graph in transport data');
     }
-    const walkNodeXY = walking.nodeXY;
-    const walkEdgeAB = walking.edgeAB;
-    const walkEdgeLengths = walking.edgeLengths;
-    const walkEdgeDirs = walking.edgeDirs;
     const walkNodes = { length: walking.nodeCount };
     const walkEdges = { length: walking.edgeCount };
-    function walkNodeAt(i) {
-        return [walkNodeXY[2 * i] / 10, walkNodeXY[2 * i + 1] / 10];
-    }
-    function walkEdgeAt(i) {
-        return [walkEdgeAB[2 * i], walkEdgeAB[2 * i + 1], walkEdgeLengths[i], walkEdgeDirs[i]];
-    }
     const walkTransfers = data.walk_transfers;
     if (!walkTransfers || walkTransfers.offsets.length !== stops.length + 1) {
         throw new Error('Missing precomputed walking transfer graph');
     }
-    const walkStopAtNode = new Map();
-    const walkNodeAtStopXY = new Map();
-    for (let i = 0; i < stops.length; ++i) {
-        const node = stops[i].walk_node;
-        if (Number.isInteger(node) && node >= 0) {
-            walkNodeAtStopXY.set(stops[i].x.toFixed(1) + ':' + stops[i].y.toFixed(1), node);
-            const entries = walkStopAtNode.get(node) || [];
-            entries.push(i);
-            walkStopAtNode.set(node, entries);
-        }
-    }
-
     // CSR adjacency avoids millions of per-node JavaScript arrays.
     if (!walking.offsets || !walking.to || !walking.weight) {
         throw new Error('Missing pedestrian CSR from worker');
     }
-    const walkOffsets = walking.offsets;
-    const walkTo = walking.to;
-    const walkWeight = walking.weight;
+    const walkingRouter = createWalkingRouter(walking, stops);
+    const {
+        walkNodeAt,
+        walkEdgeAt,
+        snapWalkXY,
+        walkSeeds,
+        walkDijkstraSteps,
+        walkDijkstra,
+        walkDistanceToAnchor,
+        walkPolylineXY,
+        terminals: walkingTerminals,
+    } = walkingRouter;
+    const routeGeometry = createRouteGeometry({ stops, routes, project });
+    const {
+        geometryLines,
+        routeSegmentGeometry,
+        fallbackTripLegLatLngs,
+        tripLegLatLngLines,
+        routeSinglePartGeometry,
+        stopChainGeometry,
+    } = routeGeometry;
 
     // All walking searches use the existing CSR arrays in this thread.
     // Bounded generator steps let the browser render between expensive searches.
@@ -1161,231 +989,29 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         return true;
     }
 
-    const WALK_GRID_METERS = 100;
-    const WALK_MAX_SNAP_METERS = 100;
-    const WALK_APPROX_SNAP_METERS = 35;
-    let walkSegmentGrid = null;
-    let walkSegmentGridIterator = null;
     let walkPointCache = new Map();
 
-    function makeMinHeap() {
-        return makeCoverageHeap();
-    }
-
-    // Dense CSR grid for ordinary city-sized graphs. Sparse fallback prevents
-    // excessive allocation when a source graph contains distant outliers.
-    function* buildWalkSegmentGridSteps() {
-        const cellSize = WALK_GRID_METERS * 10;
-        let minX = Infinity,
-            minY = Infinity,
-            maxX = -Infinity,
-            maxY = -Infinity;
-        for (let i = 0; i < walkNodes.length; ++i) {
-            const x = Math.floor(walkNodeXY[2 * i] / cellSize);
-            const y = Math.floor(walkNodeXY[2 * i + 1] / cellSize);
-            minX = Math.min(minX, x);
-            minY = Math.min(minY, y);
-            maxX = Math.max(maxX, x);
-            maxY = Math.max(maxY, y);
-            if ((i & 4095) === 0) yield;
-        }
-        const width = maxX - minX + 1;
-        const height = maxY - minY + 1;
-        const dense = width > 0 && height > 0 && width * height <= 4000000;
-        const offsets = dense ? new Uint32Array(width * height + 1) : null;
-        const sparse = dense ? null : new Map();
-        function* scan(fill, edges, cursor) {
-            for (let i = 0; i < walkEdges.length; ++i) {
-                if ((i & 1023) === 0) yield;
-                const direction = walkEdgeDirs[i];
-                if (direction === 5 || direction >= 10) continue;
-                const a = walkEdgeAB[2 * i],
-                    b = walkEdgeAB[2 * i + 1];
-                const ax = walkNodeXY[2 * a],
-                    ay = walkNodeXY[2 * a + 1];
-                const bx = walkNodeXY[2 * b],
-                    by = walkNodeXY[2 * b + 1];
-                const x0 = Math.floor(Math.min(ax, bx) / cellSize);
-                const x1 = Math.floor(Math.max(ax, bx) / cellSize);
-                const y0 = Math.floor(Math.min(ay, by) / cellSize);
-                const y1 = Math.floor(Math.max(ay, by) / cellSize);
-                if ((x1 - x0 + 1) * (y1 - y0 + 1) > 10000) continue;
-                for (let y = y0; y <= y1; ++y) {
-                    for (let x = x0; x <= x1; ++x) {
-                        if (dense) {
-                            const cell = (y - minY) * width + x - minX;
-                            if (fill) edges[cursor[cell]++] = i;
-                            else offsets[cell + 1]++;
-                        } else {
-                            const key = x + ':' + y;
-                            let entries = sparse.get(key);
-                            if (!entries) sparse.set(key, (entries = []));
-                            entries.push(i);
-                        }
-                    }
-                }
-            }
-        }
-        yield* scan(false);
-        let edges = null;
-        if (dense) {
-            for (let i = 1; i < offsets.length; ++i) {
-                offsets[i] += offsets[i - 1];
-                if ((i & 16383) === 0) yield;
-            }
-            edges = new Uint32Array(offsets[offsets.length - 1]);
-            yield* scan(true, edges, offsets.slice(0, -1));
-        }
-        walkSegmentGrid = {
-            minX,
-            minY,
-            maxX,
-            maxY,
-            dense,
-            sparse,
-            bytes: dense ? offsets.byteLength + edges.byteLength : null,
-            get(x, y) {
-                if (x < minX || x > maxX || y < minY || y > maxY) return null;
-                if (!dense) return sparse.get(x + ':' + y);
-                const cell = (y - minY) * width + x - minX;
-                if (offsets[cell] === offsets[cell + 1]) return null;
-                return edges.subarray(offsets[cell], offsets[cell + 1]);
-            },
-        };
-        walkSegmentGridIterator = null;
-        return true;
-    }
-
-    function buildWalkSegmentGrid() {
-        if (walkSegmentGrid) return;
-        if (!walkSegmentGridIterator) {
-            walkSegmentGridIterator = buildWalkSegmentGridSteps();
-        }
-        // Synchronous access is still supported for explicit trip inspection.
-        while (!walkSegmentGridIterator.next().done) {}
-    }
-
     async function warmWalkSegmentGrid(token) {
-        if (walkSegmentGrid) return true;
-        if (!walkSegmentGridIterator) {
-            walkSegmentGridIterator = buildWalkSegmentGridSteps();
-        }
-        // Preserve work on cancellation; the next selection resumes the same index.
-        return Boolean(await drainWalkingSteps(walkSegmentGridIterator, token));
-    }
-    function snapWalkXY(x, y) {
-        const stopNode = walkNodeAtStopXY.get(x.toFixed(1) + ':' + y.toFixed(1));
-        if (stopNode !== undefined) return { node: stopNode, x, y };
-        buildWalkSegmentGrid();
-        const gx = Math.floor(x / WALK_GRID_METERS);
-        const gy = Math.floor(y / WALK_GRID_METERS);
-        const checked = new Set();
-        let best = null;
-        for (let dx = -1; dx <= 1; ++dx) {
-            for (let dy = -1; dy <= 1; ++dy) {
-                const entries = walkSegmentGrid.get(gx + dx, gy + dy);
-                if (!entries) continue;
-                for (const edgeIndex of entries) {
-                    if (checked.has(edgeIndex)) continue;
-                    checked.add(edgeIndex);
-                    const a = walkNodeAt(walkEdgeAB[2 * edgeIndex]);
-                    const b = walkNodeAt(walkEdgeAB[2 * edgeIndex + 1]);
-                    const ux = b[0] - a[0];
-                    const uy = b[1] - a[1];
-                    const length2 = ux * ux + uy * uy;
-                    if (length2 < 0.0001) continue;
-                    const t = Math.max(
-                        0,
-                        Math.min(1, ((x - a[0]) * ux + (y - a[1]) * uy) / length2),
-                    );
-                    const offset = Math.hypot(x - a[0] - t * ux, y - a[1] - t * uy);
-                    if (offset > WALK_MAX_SNAP_METERS) continue;
-                    if (!best || offset < best.offset) {
-                        best = { edgeIndex, t, offset, x, y };
-                    }
-                }
-            }
-        }
-        return best;
+        if (walkingRouter.getGrid()) return true;
+        return Boolean(await drainWalkingSteps(walkingRouter.gridSteps(), token));
     }
 
-    function walkSeeds(anchor) {
-        if (anchor.node !== undefined) return [[anchor.node, 0]];
-        const edge = walkEdgeAt(anchor.edgeIndex);
-        const length = edge[2];
-        const seeds = [];
-        if (edge[3] !== 2 || anchor.t < 0.000001) {
-            seeds.push([edge[0], anchor.offset + length * anchor.t]);
-        }
-        if (edge[3] !== 3 || anchor.t > 0.999999) {
-            seeds.push([edge[1], anchor.offset + length * (1 - anchor.t)]);
-        }
-        return seeds;
-    }
-
-    function* walkDijkstraSteps(seeds, limit, savePrevious = false) {
-        const distance = new Map();
-        const stopsReached = new Map();
-        const previous = savePrevious ? new Map() : null;
-        const heap = makeMinHeap();
-        for (const [node, cost] of seeds) {
-            if (cost > limit || cost >= (distance.get(node) ?? Infinity)) continue;
-            distance.set(node, cost);
-            heap.push(cost, node);
-            if (previous) previous.set(node, -1);
-        }
-        let settled = 0;
-        while (heap.size) {
-            const entry = heap.pop();
-            const d = entry[0],
-                node = entry[1];
-            if (d > limit) break;
-            if (d > distance.get(node) + 0.0001) continue;
-            const atStop = walkStopAtNode.get(node);
-            if (atStop) {
-                for (const stopIndex of atStop) {
-                    stopsReached.set(stopIndex, d);
-                }
-            }
-            for (let i = walkOffsets[node]; i < walkOffsets[node + 1]; ++i) {
-                const next = walkTo[i];
-                const nextDistance = d + walkWeight[i];
-                if (nextDistance > limit + 0.00001) continue;
-                if (nextDistance >= (distance.get(next) ?? Infinity) - 0.00001) {
-                    continue;
-                }
-                distance.set(next, nextDistance);
-                if (previous) previous.set(next, node);
-                heap.push(nextDistance, next);
-            }
-            if ((++settled & 127) === 0) yield;
-        }
-        return { distance, stopsReached, previous };
-    }
-
-    function walkDijkstra(seeds, limit, savePrevious = false) {
-        const iterator = walkDijkstraSteps(seeds, limit, savePrevious);
-        while (true) {
-            const next = iterator.next();
-            if (next.done) return next.value;
-        }
-    }
-
-    function walkContextForXY(x, y) {
-        const key = x.toFixed(1) + ':' + y.toFixed(1) + ':' + walkRadius;
+    function walkContextForXY(x, y, reverse = false) {
+        const key =
+            x.toFixed(1) + ':' + y.toFixed(1) + ':' + walkRadius + (reverse ? ':reverse' : '');
         const cached = cacheGetRecent(walkPointCache, key);
         if (cached) return cached;
         const anchor = snapWalkXY(x, y);
         const context = anchor
-            ? { anchor, ...walkDijkstra(walkSeeds(anchor), walkRadius) }
+            ? { anchor, ...walkDijkstra(walkSeeds(anchor, reverse), walkRadius, false, reverse) }
             : { anchor: null, distance: new Map(), stopsReached: new Map() };
         cacheSetBounded(walkPointCache, key, context, WALK_POINT_CACHE_LIMIT);
         return context;
     }
 
-    function walkContextForPoint(point) {
+    function walkContextForPoint(point, reverse = false) {
         const xy = project(point.lon, point.lat);
-        return walkContextForXY(xy[0], xy[1]);
+        return walkContextForXY(xy[0], xy[1], reverse);
     }
 
     // DevTools diagnostic; helpers above are scoped inside the map async IIFE.
@@ -1441,142 +1067,6 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         return findNearbyStopsXY(point[0], point[1]);
     }
 
-    function walkDistanceToAnchor(context, anchor) {
-        if (!anchor) return Infinity;
-        if (anchor.node !== undefined) {
-            return context.distance.get(anchor.node) ?? Infinity;
-        }
-        const edge = walkEdgeAt(anchor.edgeIndex);
-        const length = edge[2];
-        let d = Infinity;
-        if (edge[3] !== 3 || anchor.t < 0.000001) {
-            d = Math.min(
-                d,
-                (context.distance.get(edge[0]) ?? Infinity) + anchor.t * length + anchor.offset,
-            );
-        }
-        if (edge[3] !== 2 || anchor.t > 0.999999) {
-            d = Math.min(
-                d,
-                (context.distance.get(edge[1]) ?? Infinity) +
-                    (1 - anchor.t) * length +
-                    anchor.offset,
-            );
-        }
-        const source = context.anchor;
-        if (source && source.edgeIndex === anchor.edgeIndex) {
-            const delta = anchor.t - source.t;
-            if ((delta >= 0 && edge[3] !== 3) || (delta <= 0 && edge[3] !== 2)) {
-                d = Math.min(d, Math.abs(delta) * length + source.offset + anchor.offset);
-            }
-        }
-        return d;
-    }
-
-    function walkCoverageSegments(sources) {
-        return walkCoverageFromNodes(
-            sources
-                .filter((item) => item.stop.walk_node >= 0)
-                .map((item) => ({ node: item.stop.walk_node, radius: item.radius })),
-        );
-    }
-
-    function walkCoverageFromNodes(sources) {
-        // Multi-source Dijkstra: each arrival supplies its own remaining walk budget.
-        const remaining = new Map();
-        const heap = makeMinHeap();
-        for (const source of sources) {
-            const node = source.node;
-            if (node < 0 || source.radius <= 0) continue;
-            if (source.radius <= (remaining.get(node) ?? -1)) continue;
-            remaining.set(node, source.radius);
-            heap.push(-source.radius, node);
-        }
-        while (heap.size) {
-            const [neg, node] = heap.pop();
-            const budget = -neg;
-            if (budget + 0.001 < remaining.get(node)) continue;
-            for (let i = walkOffsets[node]; i < walkOffsets[node + 1]; ++i) {
-                const next = walkTo[i];
-                const nextBudget = budget - walkWeight[i];
-                if (nextBudget <= 0 || nextBudget <= (remaining.get(next) ?? -1) + 0.001) continue;
-                remaining.set(next, nextBudget);
-                heap.push(-nextBudget, next);
-            }
-        }
-        const lines = [];
-        for (let i = 0; i < walkEdges.length; ++i) {
-            const edge = walkEdgeAt(i);
-            if (edge[3] === 5 || edge[3] >= 10) continue; // Actual sidewalks only.
-            const a = remaining.get(edge[0]) ?? -1;
-            const b = remaining.get(edge[1]) ?? -1;
-            const length = edge[2];
-            if (length <= 0) continue;
-            let left = edge[3] === 3 ? 0 : Math.max(0, a / length);
-            let right = edge[3] === 2 ? 0 : Math.max(0, b / length);
-            left = Math.min(1, left);
-            right = Math.min(1, right);
-            if (left <= 0 && right <= 0) continue;
-            if (left + right >= 1) {
-                lines.push([edge[0], edge[1], 0, 1]);
-            } else {
-                if (left > 0) lines.push([edge[0], edge[1], 0, left]);
-                if (right > 0) lines.push([edge[0], edge[1], 1 - right, 1]);
-            }
-        }
-        return lines;
-    }
-
-    function walkPolylineXY(a, b) {
-        const start = snapWalkXY(a[0], a[1]);
-        const end = snapWalkXY(b[0], b[1]);
-        if (!start || !end) return null;
-        if (start.edgeIndex !== undefined && start.edgeIndex === end.edgeIndex) {
-            const edge = walkEdgeAt(start.edgeIndex);
-            const delta = end.t - start.t;
-            if ((delta >= 0 && edge[3] !== 3) || (delta <= 0 && edge[3] !== 2)) {
-                const pa = walkNodeAt(edge[0]),
-                    pb = walkNodeAt(edge[1]);
-                const from = [pa[0] + (pb[0] - pa[0]) * start.t, pa[1] + (pb[1] - pa[1]) * start.t];
-                const to = [pa[0] + (pb[0] - pa[0]) * end.t, pa[1] + (pb[1] - pa[1]) * end.t];
-                return [a, from, to, b];
-            }
-        }
-        const results = walkDijkstra(walkSeeds(start), walkRadius + 100, true);
-        const edge = end.node === undefined ? walkEdgeAt(end.edgeIndex) : null;
-        const candidates =
-            end.node !== undefined
-                ? [[end.node, 0]]
-                : [
-                      ...(edge[3] !== 3 || end.t < 0.000001
-                          ? [[edge[0], end.t * edge[2] + end.offset]]
-                          : []),
-                      ...(edge[3] !== 2 || end.t > 0.999999
-                          ? [[edge[1], (1 - end.t) * edge[2] + end.offset]]
-                          : []),
-                  ];
-        let target = -1;
-        let best = Infinity;
-        for (const [node, extra] of candidates) {
-            const d = results.distance.get(node);
-            if (d !== undefined && d + extra < best) {
-                best = d + extra;
-                target = node;
-            }
-        }
-        if (target < 0) return null;
-        const sequence = [b];
-        const seen = new Set();
-        while (target !== -1 && !seen.has(target)) {
-            seen.add(target);
-            sequence.push(walkNodeAt(target));
-            target = results.previous.get(target) ?? -1;
-        }
-        sequence.push(a);
-        sequence.reverse();
-        return sequence;
-    }
-
     function walkXYToLatLng(point) {
         return [
             ORIGIN_LAT + (point[1] * 180) / (Math.PI * EARTH_RADIUS_M),
@@ -1589,12 +1079,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         basePresentationKey = null;
         clearProgressiveRoutes();
         clearProgressiveStops();
-        pendingCoverageDisks = [[], [], []];
-        activeCoverageDisks = [[], [], []];
-        for (let i = 0; i < 3; ++i) activeCoverageLines[i] = [];
-        originWalkingLines = [];
-        coverageState = null;
-        clearCoverageOverlay();
+        coverageRenderer.clear();
         routeOutlineLayers.clearLayers();
         twoTransferRouteLayer.clearLayers();
         transferRouteLayer.clearLayers();
@@ -1628,24 +1113,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         return (names[type] || type) + ' ' + ref;
     }
 
-    function drawOrigin(lat, lon, drawWalking = true) {
-        const originWalkRadius = Number.isFinite(maxTravelMinutes)
-            ? Math.min(walkRadius, Math.max(0, maxTravelMinutes) * WALK_SPEED_M_PER_MIN)
-            : walkRadius;
-
-        if (drawWalking && originWalkRadius > 0) {
-            const context = walkContextForPoint({ lat, lon });
-            const seeds = [];
-            if (context.anchor) {
-                for (const [node, cost] of walkSeeds(context.anchor)) {
-                    if (cost <= originWalkRadius) {
-                        seeds.push({ node, radius: originWalkRadius - cost });
-                    }
-                }
-            }
-            originWalkingLines = walkCoverageFromNodes(seeds);
-        }
-
+    function drawOrigin(lat, lon) {
         const gps = selectedPoint?.accuracy != null;
         if (gps && selectedPoint.accuracy > 0) {
             L.circle([lat, lon], {
@@ -2014,7 +1482,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
 
     function scheduleRoutePaint() {
         if (routeCanvasZooming || routePaintFrame !== null || !hasPendingRoutePaint()) return;
-        if (geometryState === 'deferred' || geometryState === 'loading') {
+        if (geometryLoader.needsLoad()) {
             void ensureRouteGeometry();
             return;
         }
@@ -2064,7 +1532,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         routeViewFrame = requestAnimationFrame(() => {
             routeViewFrame = null;
             redrawProgressiveRoutes();
-            profileCheckIdle();
+            checkRenderIdle();
         });
     }
 
@@ -2100,885 +1568,73 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         return Math.min(walkRadius, remainingMinutes * WALK_SPEED_M_PER_MIN);
     }
 
-    let pendingCoverageDisks = [[], [], []];
-    let activeCoverageDisks = [[], [], []];
-
-    function drawCoverage(stop, transferCount, arrivalMinutes) {
-        const radius = coverageRadiusForArrival(arrivalMinutes);
-
-        if (radius <= 0) {
-            return;
-        }
-
-        pendingCoverageDisks[transferCount].push({
-            stop: stop,
-            radius: radius,
-        });
-    }
-
-    // Walking reachability is rendered along navigable OSM edges, not circles.
-    const activeCoverageLines = [[], [], []];
-    let originWalkingLines = [];
-    // Painting never owns the search: its cursor may lag behind Dijkstra safely.
-    // Canvases preserve the 2/1/0/origin stacking even when sources arrive later.
-    function coverageColors() {
-        return transportBootTheme.dark
-            ? ['#168dff', '#ff9700', '#a347ff', '#ff3954']
-            : ['#0065ee', '#f07800', '#7924e9', '#e22236'];
-    }
-    const coverageCursor = [0, 0, 0, 0];
-    // The wave stores per-vertex best budgets. Canvas queues only visible edge IDs.
-    let coverageState = null;
-    let coverageBufferPool = null;
-    const coverageViewEdges = [[], [], [], []];
-    let coverageViewIterator = null;
-    const coverageIndexed = [false, false, false, false];
-    let coverageBounds = null;
-    let coverageWorldSize = 1;
-    let coverageWorldOffsetX = 0;
-    let coverageWorldOffsetY = 0;
-    const coveragePixelX = new Float32Array(walkNodes.length);
-    const coveragePixelY = new Float32Array(walkNodes.length);
-    const coveragePixelStamp = new Uint32Array(walkNodes.length);
-    let coveragePixelGeneration = 0;
-    let coverageLastComposite = 0;
-    // 2 transfers -> 1 transfer -> direct -> walk from origin (highest).
-    const coverageOrder = [2, 1, 0, 3];
-    // Composite opaque tier masks at most a few times per second.
-    // A final composite happens as soon as all masks have been painted.
-    let coverageMasksDirty = false;
-    let coverageCompositeCount = 0;
-    // At small zoom levels many OSM edges project onto the same screen pixel.
-    // Each tier draws a tiny screen cell only once, without changing routing.
-    let coverageTinyStep = 0;
-    let coverageTinyColumns = 0;
-    let coverageTinyRows = 0;
-    let coverageTinySeen = [null, null, null, null];
-    let coverageSize = L.point(0, 0);
-    let coverageScale = 1;
-    let coveragePaintFrame = null;
-    let coverageTopLeft = L.point(0, 0);
-    let coverageZooming = false;
-    let coverageZoomInProgress = false;
-    let coverageViewFrame = null;
-    let coverageWheelTimer = null;
-
-    function coverageLinesForTier(tier) {
-        if (coverageState) return coverageViewEdges[tier];
-        return tier === 3 ? originWalkingLines : activeCoverageLines[tier];
-    }
-
-    function coverageEdgeInViewAB(a, b) {
-        const bounds = coverageBounds;
-        const ax = walkNodeXY[2 * a] / 10,
-            ay = walkNodeXY[2 * a + 1] / 10;
-        const bx = walkNodeXY[2 * b] / 10,
-            by = walkNodeXY[2 * b + 1] / 10;
-        return !(
-            Math.max(ax, bx) < bounds[0] ||
-            Math.min(ax, bx) > bounds[2] ||
-            Math.max(ay, by) < bounds[1] ||
-            Math.min(ay, by) > bounds[3]
-        );
-    }
-
-    function coveragePixel(node) {
-        if (coveragePixelStamp[node] !== coveragePixelGeneration) {
-            const lon =
-                ORIGIN_LON +
-                ((walkNodeXY[2 * node] / 10) * 180) /
-                    (Math.PI * EARTH_RADIUS_M * Math.cos(ORIGIN_LAT_RAD));
-            const lat =
-                ORIGIN_LAT + ((walkNodeXY[2 * node + 1] / 10) * 180) / (Math.PI * EARTH_RADIUS_M);
-            const phi = (lat * Math.PI) / 180;
-            coveragePixelX[node] = (coverageWorldSize * (lon + 180)) / 360 - coverageWorldOffsetX;
-            coveragePixelY[node] =
-                (coverageWorldSize * (1 - Math.log(Math.tan(phi) + 1 / Math.cos(phi)) / Math.PI)) /
-                    2 -
-                coverageWorldOffsetY;
-            coveragePixelStamp[node] = coveragePixelGeneration;
-        }
-    }
-
-    // Typed heap for the large multi-source pedestrian wave. No per-push objects.
-    function makeCoverageHeap() {
-        let capacity = 4096;
-        let keys = new Float64Array(capacity);
-        let nodes = new Uint32Array(capacity);
-        const result = [0, 0];
-        let length = 0;
-        return {
-            get size() {
-                return length;
-            },
-            push(key, node) {
-                if (length === capacity) {
-                    capacity *= 2;
-                    const nextKeys = new Float64Array(capacity);
-                    const nextNodes = new Uint32Array(capacity);
-                    nextKeys.set(keys);
-                    nextNodes.set(nodes);
-                    keys = nextKeys;
-                    nodes = nextNodes;
-                }
-                let i = length++;
-                while (i > 0) {
-                    const parent = (i - 1) >>> 1;
-                    if (keys[parent] <= key) break;
-                    keys[i] = keys[parent];
-                    nodes[i] = nodes[parent];
-                    i = parent;
-                }
-                keys[i] = key;
-                nodes[i] = node;
-            },
-            pop() {
-                result[0] = keys[0];
-                result[1] = nodes[0];
-                const key = keys[--length];
-                const node = nodes[length];
-                if (length > 0) {
-                    let i = 0;
-                    while (i * 2 + 1 < length) {
-                        let child = i * 2 + 1;
-                        if (child + 1 < length && keys[child + 1] < keys[child]) {
-                            child++;
-                        }
-                        if (key <= keys[child]) break;
-                        keys[i] = keys[child];
-                        nodes[i] = nodes[child];
-                        i = child;
-                    }
-                    keys[i] = key;
-                    nodes[i] = node;
-                }
-                return result;
-            },
-        };
-    }
-
-    // Reconstruct a viewport from settled wave state, never from all-city strokes.
-    function* rebuildCoverageViewSteps(tiers) {
-        if (!coverageState || !walkSegmentGrid) return;
-        const seen = new Uint8Array(walkEdges.length);
-        const grid = walkSegmentGrid;
-        const bounds = coverageBounds;
-        let x0 = Math.max(grid.minX, Math.floor(bounds[0] / WALK_GRID_METERS));
-        let x1 = Math.min(grid.maxX, Math.floor(bounds[2] / WALK_GRID_METERS));
-        let y0 = Math.max(grid.minY, Math.floor(bounds[1] / WALK_GRID_METERS));
-        let y1 = Math.min(grid.maxY, Math.floor(bounds[3] / WALK_GRID_METERS));
-        // Each drawable edge touches a settled vertex or the snapped origin edge.
-        // Its grid references include that vertex's cell, even outside the view.
-        // For a small origin wave, visiting these cells avoids scanning the city.
-        if (tiers.length === 1 && tiers[0] === 3) {
-            const box = coverageState.originBounds;
-            if (
-                box &&
-                (box[2] - box[0] + 1) * (box[3] - box[1] + 1) < (x1 - x0 + 1) * (y1 - y0 + 1)
-            ) {
-                [x0, y0, x1, y1] = box;
-            }
-        }
-        if (x0 > x1 || y0 > y1) return;
-        let checked = 0;
-        function* append(ids) {
-            for (const id of ids) {
-                if ((++checked & 2047) === 0) yield;
-                if (seen[id]) continue;
-                seen[id] = 1;
-                const a = walkEdgeAB[2 * id],
-                    b = walkEdgeAB[2 * id + 1];
-                if (!coverageEdgeInViewAB(a, b)) continue;
-                for (const tier of tiers) {
-                    const reached = coverageState.settled[tier];
-                    if (
-                        reached[a] ||
-                        reached[b] ||
-                        (tier === 3 && coverageState.originInterval?.id === id)
-                    ) {
-                        coverageViewEdges[tier].push(id);
-                    }
-                }
-            }
-        }
-        if (!grid.dense && (x1 - x0 + 1) * (y1 - y0 + 1) > grid.sparse.size) {
-            for (const [key, ids] of grid.sparse) {
-                if ((++checked & 2047) === 0) yield;
-                const split = key.indexOf(':');
-                const x = Number(key.slice(0, split)),
-                    y = Number(key.slice(split + 1));
-                if (x >= x0 && x <= x1 && y >= y0 && y <= y1) yield* append(ids);
-            }
-        } else {
-            for (let y = y0; y <= y1; ++y) {
-                for (let x = x0; x <= x1; ++x) {
-                    if ((++checked & 2047) === 0) yield;
-                    const ids = grid.get(x, y);
-                    if (ids) yield* append(ids);
-                }
-            }
-        }
-    }
-
-    function queueCoverageIndex(schedule = true) {
-        if (!coverageState || coverageZooming || coverageViewIterator) return;
-        const tiers = [3, 0, 1, 2].filter(
-            (tier) => coverageState.ready[tier] && !coverageIndexed[tier],
-        );
-        if (!tiers.length) return;
-        for (const tier of tiers) coverageIndexed[tier] = true;
-        coverageViewIterator = rebuildCoverageViewSteps(tiers);
-        profilePhaseStart('Coverage viewport index');
-        if (schedule) scheduleCoveragePaint();
-    }
-
-    function positionCoverageOverlay() {
-        const topLeft = map.containerPointToLayerPoint([0, 0]);
-        const size = map.getSize();
-        const scale = Math.min(window.devicePixelRatio || 1, 1.5);
-        const width = Math.max(1, Math.round(size.x * scale));
-        const height = Math.max(1, Math.round(size.y * scale));
-        coverageTopLeft = topLeft;
-        coverageSize = size;
-        coverageScale = scale;
-        const bounds = map.getBounds().pad(0.04);
-        const sw = project(bounds.getWest(), bounds.getSouth());
-        const ne = project(bounds.getEast(), bounds.getNorth());
-        coverageBounds = [sw[0], sw[1], ne[0], ne[1]];
-        coverageWorldSize = 256 * Math.pow(2, map.getZoom());
-        const origin = map.getPixelOrigin();
-        coverageWorldOffsetX = origin.x + topLeft.x;
-        coverageWorldOffsetY = origin.y + topLeft.y;
-        coveragePixelGeneration++;
-        if (coveragePixelGeneration === 0xffffffff) {
-            coveragePixelStamp.fill(0);
-            coveragePixelGeneration = 1;
-        }
-        L.DomUtil.setPosition(coverageCanvas, topLeft);
-        coverageCanvas.style.width = size.x + 'px';
-        coverageCanvas.style.height = size.y + 'px';
-        coverageCanvas.style.opacity = String(circleOpacity);
-        if (coverageCanvas.width !== width || coverageCanvas.height !== height) {
-            coverageCanvas.width = width;
-            coverageCanvas.height = height;
-        }
-        coverageContext.setTransform(scale, 0, 0, scale, 0, 0);
-        for (let tier = 0; tier < 4; ++tier) {
-            const canvas = coverageCanvases[tier];
-            const ctx = coverageContexts[tier];
-            if (canvas.width !== width || canvas.height !== height) {
-                canvas.width = width;
-                canvas.height = height;
-            }
-            ctx.setTransform(scale, 0, 0, scale, 0, 0);
-            ctx.lineWidth = coverageWidthForZoom(map.getZoom()) * (tier === 3 ? 0.7 : 1);
-            ctx.strokeStyle = coverageColors()[tier];
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-        }
-    }
-
-    function cancelCoveragePaint() {
-        if (coveragePaintFrame !== null) {
-            cancelAnimationFrame(coveragePaintFrame);
-            coveragePaintFrame = null;
-        }
-    }
-
-    function clearCoveragePixels() {
-        coverageMasksDirty = false;
-        coverageLastComposite = -Infinity;
-        coverageTinyStep = map.getZoom() <= 12 ? 2 : 0;
-        if (coverageTinyStep) {
-            coverageTinyColumns = Math.ceil(coverageSize.x / coverageTinyStep);
-            coverageTinyRows = Math.ceil(coverageSize.y / coverageTinyStep);
-            const count = coverageTinyColumns * coverageTinyRows;
-            coverageTinySeen = Array.from({ length: 4 }, () => new Uint8Array(count));
-        } else {
-            coverageTinySeen = [null, null, null, null];
-        }
-        for (const [canvas, ctx] of [
-            [coverageCanvas, coverageContext],
-            ...coverageCanvases.map((canvas, tier) => [canvas, coverageContexts[tier]]),
-        ]) {
-            ctx.save();
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.restore();
-        }
-    }
-
-    function clearCoverageOverlay() {
-        cancelCoveragePaint();
-        coverageViewIterator = null;
-        coverageIndexed.fill(false);
-        coverageCursor.fill(0);
-        for (const entries of coverageViewEdges) entries.length = 0;
-        clearCoveragePixels();
-    }
-
-    function hasUnpaintedCoverage() {
-        return (
-            Boolean(coverageViewIterator) ||
-            coverageMasksDirty ||
-            coverageCursor.some((position, tier) => position < coverageLinesForTier(tier).length)
-        );
-    }
-
-    // Opaque masks guarantee that pixels never mix transfer-tier colors.
-    // Compositing the full viewport once per ~150 ms is cheaper than marking
-    // millions of dirty tiles for every overlapping street segment.
-    function compositeCoverageMasks() {
-        if (!coverageMasksDirty) return 0;
-        const ctx = coverageContext;
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, coverageCanvas.width, coverageCanvas.height);
-        for (const tier of coverageOrder) {
-            ctx.drawImage(coverageCanvases[tier], 0, 0);
-        }
-        ctx.restore();
-        coverageMasksDirty = false;
-        coverageCompositeCount++;
-        return 1;
-    }
-
-    // One stroke for a bounded batch: no one-path-per-edge DOM allocations.
-    function drawCoverageBatch(tier, deadline) {
-        if (!coverageState) return drawExplicitCoverageBatch(tier, deadline);
-        const ids = coverageViewEdges[tier];
-        const ctx = coverageContexts[tier];
-        const budgets = coverageState.remaining[tier];
-        const settled = coverageState.settled[tier];
-        let position = coverageCursor[tier];
-        let scanned = 0;
-        let tinySkipped = 0;
-        let drawn = 0;
-        ctx.beginPath();
-        while (position < ids.length && scanned < 65536) {
-            if ((scanned & 255) === 0 && performance.now() >= deadline) break;
-            const id = ids[position++];
-            scanned++;
-            const length = walkEdgeLengths[id],
-                direction = walkEdgeDirs[id];
-            if (length <= 0 || direction === 5 || direction >= 10) continue;
-            const a = walkEdgeAB[2 * id],
-                b = walkEdgeAB[2 * id + 1];
-            if (!coverageEdgeInViewAB(a, b)) continue;
-            const left =
-                direction === 3 || !settled[a] ? 0 : Math.min(1, Math.max(0, budgets[a] / length));
-            const right =
-                direction === 2 || !settled[b] ? 0 : Math.min(1, Math.max(0, budgets[b] / length));
-            const origin =
-                tier === 3 && coverageState.originInterval?.id === id
-                    ? coverageState.originInterval
-                    : null;
-            if (left <= 0 && right <= 0 && !origin) continue;
-            coveragePixel(a);
-            coveragePixel(b);
-            const px = coveragePixelX[a],
-                py = coveragePixelY[a];
-            const dx = coveragePixelX[b] - px;
-            const dy = coveragePixelY[b] - py;
-            const full = left + right >= 1;
-            const parts = full ? 1 : origin ? 3 : 2;
-            for (let part = 0; part < parts; ++part) {
-                const from = full ? 0 : part === 2 ? origin.from : part ? 1 - right : 0;
-                const to = full ? 1 : part === 2 ? origin.to : part ? 1 : left;
-                if (to <= from) continue;
-                const x0 = px + dx * from,
-                    y0 = py + dy * from;
-                const x1 = px + dx * to,
-                    y1 = py + dy * to;
-                if (
-                    coverageTinyStep &&
-                    Math.abs(x1 - x0) <= coverageTinyStep &&
-                    Math.abs(y1 - y0) <= coverageTinyStep
-                ) {
-                    const cx = Math.floor((x0 + x1) / 2 / coverageTinyStep);
-                    const cy = Math.floor((y0 + y1) / 2 / coverageTinyStep);
-                    if (cx >= 0 && cy >= 0 && cx < coverageTinyColumns && cy < coverageTinyRows) {
-                        const key = cy * coverageTinyColumns + cx;
-                        if (coverageTinySeen[tier][key]) {
-                            tinySkipped++;
-                            continue;
-                        }
-                        coverageTinySeen[tier][key] = 1;
-                    }
-                }
-                ctx.moveTo(x0, y0);
-                ctx.lineTo(x1, y1);
-                drawn++;
-            }
-        }
-        if (drawn) {
-            ctx.stroke();
-            coverageMasksDirty = true;
-        }
-        coverageCursor[tier] = position;
-        if (runProfile && !runProfile.finished) {
-            runProfile.frames.coverageTinySkipped =
-                (runProfile.frames.coverageTinySkipped || 0) + tinySkipped;
-        }
-        return scanned;
-    }
-
-    // Used only by explicit non-streaming coverage outside the reachability wave.
-    function drawExplicitCoverageBatch(tier, deadline) {
-        const lines = coverageLinesForTier(tier);
-        const ctx = coverageContexts[tier];
-        const bounds = map.getBounds();
-        const lower = project(bounds.getWest(), bounds.getSouth());
-        const upper = project(bounds.getEast(), bounds.getNorth());
-        const pixels = new Map();
-        const topLeft = coverageTopLeft;
-        const pixel = (index) => {
-            let value = pixels.get(index);
-            if (!value) {
-                value = map.latLngToLayerPoint(walkXYToLatLng(walkNodeAt(index)));
-                pixels.set(index, value);
-            }
-            return value;
-        };
-        let position = coverageCursor[tier];
-        let scanned = 0;
-        ctx.beginPath();
-        while (position < lines.length && scanned < 128) {
-            if ((scanned & 31) === 0 && performance.now() >= deadline) break;
-            const [a, b, t0, t1] = lines[position++];
-            scanned++;
-            const from = walkNodeAt(a);
-            const to = walkNodeAt(b);
-            if (
-                Math.max(from[0], to[0]) < lower[0] ||
-                Math.min(from[0], to[0]) > upper[0] ||
-                Math.max(from[1], to[1]) < lower[1] ||
-                Math.min(from[1], to[1]) > upper[1]
-            )
-                continue;
-            const p = pixel(a);
-            const q = pixel(b);
-            const dx = q.x - p.x;
-            const dy = q.y - p.y;
-            const x0 = p.x + dx * t0 - topLeft.x;
-            const y0 = p.y + dy * t0 - topLeft.y;
-            const x1 = p.x + dx * t1 - topLeft.x;
-            const y1 = p.y + dy * t1 - topLeft.y;
-            ctx.moveTo(x0, y0);
-            ctx.lineTo(x1, y1);
-        }
-        if (scanned) {
-            ctx.stroke();
-            coverageMasksDirty = true;
-        }
-        coverageCursor[tier] = position;
-        return scanned;
-    }
-
-    function paintCoverageFrame() {
-        const frameStart = performance.now();
-        coveragePaintFrame = null;
-        // One long batch per animation frame instead of 1024 edges per tier.
-        // The deadline, not an arbitrary low item count, limits main-thread work.
-        const deadline = frameStart + 8;
-        if (coverageViewIterator) {
-            // Share the frame between indexing and painting. Never wait for a
-            // full-city index pass before presenting already discovered edges.
-            const indexDeadline = frameStart + 4;
-            while (performance.now() < indexDeadline) {
-                if (coverageViewIterator.next().done) {
-                    coverageViewIterator = null;
-                    profilePhaseEnd(
-                        'Coverage viewport index',
-                        'tier counts: ' + coverageViewEdges.map((items) => items.length).join(','),
-                    );
-                    queueCoverageIndex(false);
-                    break;
-                }
-            }
-        }
-        let lines = 0;
-        {
-            while (performance.now() < deadline) {
-                let nextTier = -1;
-                for (const tier of [3, 0, 1, 2]) {
-                    if (coverageCursor[tier] < coverageLinesForTier(tier).length) {
-                        nextTier = tier;
-                        break;
-                    }
-                }
-                if (nextTier < 0) break;
-                if (
-                    runProfile &&
-                    !runProfile.finished &&
-                    runProfile.active['Coverage Canvas painting'] === undefined
-                ) {
-                    profilePhaseStart('Coverage Canvas painting');
-                }
-                lines += drawCoverageBatch(nextTier, deadline);
-            }
-        }
-        const unfinished =
-            Boolean(coverageViewIterator) ||
-            coverageCursor.some((position, tier) => position < coverageLinesForTier(tier).length);
-        const compositeStart = performance.now();
-        // Show the first nonempty mask immediately, then coalesce previews.
-        const shouldComposite =
-            coverageMasksDirty && (!unfinished || performance.now() - coverageLastComposite >= 50);
-        const composites = shouldComposite ? compositeCoverageMasks() : 0;
-        if (composites) {
-            coverageLastComposite = performance.now();
+    const coverageRenderer = createCoverageRenderer({
+        map,
+        leaflet: L,
+        graph: walking,
+        getGrid: () => walkingRouter.getGrid(),
+        project,
+        originLon: ORIGIN_LON,
+        originLat: ORIGIN_LAT,
+        getPoint: () => selectedPoint,
+        getOpacity: () => circleOpacity,
+        isDark: () => transportBootTheme.dark,
+        profilePhaseStart,
+        profilePhaseEnd,
+        checkRenderIdle,
+        onPaintStart() {
             if (
                 runProfile &&
                 !runProfile.finished &&
-                runProfile.firstVisible.coverageComposite === undefined
+                runProfile.active['Coverage Canvas painting'] === undefined
             ) {
-                runProfile.firstVisible.coverageComposite = profileElapsed(runProfile);
+                profilePhaseStart('Coverage Canvas painting');
             }
-        }
-        if (runProfile && !runProfile.finished) {
-            runProfile.cpu.coverageComposite =
-                (runProfile.cpu.coverageComposite || 0) + performance.now() - compositeStart;
-            runProfile.frames.coverageTiles = (runProfile.frames.coverageTiles || 0) + composites;
-        }
-        if (!hasUnpaintedCoverage()) {
-            profilePhaseEnd('Coverage Canvas painting', 'fully composited');
-        } else {
-            scheduleCoveragePaint();
-        }
-        profileMarkPaint('coveragePaint', performance.now() - frameStart, lines);
-    }
+        },
+        onPaint: (elapsed, count) => profileMarkPaint('coveragePaint', elapsed, count),
+        onComposite(elapsed, count) {
+            const p = runProfile;
+            if (!p || p.finished) return;
+            p.cpu.coverageComposite = (p.cpu.coverageComposite || 0) + elapsed;
+            p.frames.coverageTiles = (p.frames.coverageTiles || 0) + count;
+            if (count && p.firstVisible.coverageComposite === undefined) {
+                p.firstVisible.coverageComposite = profileElapsed(p);
+            }
+        },
+        onTinySkipped(count) {
+            if (runProfile && !runProfile.finished) {
+                runProfile.frames.coverageTinySkipped =
+                    (runProfile.frames.coverageTinySkipped || 0) + count;
+            }
+        },
+    });
+    const coverageEngine = createCoverageEngine(
+        walking,
+        walkingTerminals,
+        walkSeeds,
+        eventLoopYield,
+    );
 
-    function scheduleCoveragePaint() {
-        if (coverageZooming || coveragePaintFrame !== null) return;
-        if (!hasUnpaintedCoverage()) return;
-        coveragePaintFrame = requestAnimationFrame(paintCoverageFrame);
-    }
-
-    function redrawCoverageOverlay() {
-        if (coverageZooming) return;
-        cancelCoveragePaint();
-        positionCoverageOverlay();
-        coverageCursor.fill(0);
-        for (const entries of coverageViewEdges) entries.length = 0;
-        coverageViewIterator = null;
-        coverageIndexed.fill(false);
-        clearCoveragePixels();
-        queueCoverageIndex();
-        scheduleCoveragePaint();
-    }
-
-    function suspendCoverageForZoom() {
-        if (coverageZooming) return;
-        coverageZooming = true;
-        if (coverageViewFrame !== null) {
-            cancelAnimationFrame(coverageViewFrame);
-            coverageViewFrame = null;
-        }
-        cancelCoveragePaint();
-        coverageViewIterator = null;
-        coverageIndexed.fill(false);
-        coverageCursor.fill(0);
-        for (const entries of coverageViewEdges) entries.length = 0;
-        coverageCanvas.style.visibility = 'hidden';
-        clearCoveragePixels();
-    }
-
-    // Coalesce zoomend and moveend: redraw from the stored graph only once.
-    function requestCoverageViewportRedraw() {
-        if (coverageZooming || coverageViewFrame !== null) return;
-        coverageViewFrame = requestAnimationFrame(() => {
-            coverageViewFrame = null;
-            if (coverageZooming) return;
-            redrawCoverageOverlay();
-            coverageCanvas.style.visibility = 'visible';
-            profileCheckIdle();
+    function startProgressiveCoverage(token, anchor) {
+        const radius = Math.min(walkRadius, maxTravelMinutes * WALK_SPEED_M_PER_MIN);
+        const wave = coverageEngine.start({
+            anchor,
+            originRadius: radius,
+            token,
+            isCurrent: () => token === renderGeneration,
+            onTier: () => coverageRenderer.tierReady(),
+            onIdle() {
+                profilePhaseEnd('Walking coverage wave', 'settled: ' + wave.stats().settled);
+                checkRenderIdle();
+            },
+            onError(error) {
+                console.error('[map] COVERAGE FAILED', error);
+                profileAbort('error: ' + error.message);
+            },
         });
-    }
-
-    function resumeCoverageAfterZoom() {
-        coverageZooming = false;
-        requestCoverageViewportRedraw();
-    }
-
-    // Leaflet debounces wheel zoom. Hide pixels at wheel time, not moveend.
-    function onCoverageWheel(event) {
-        if (!map.scrollWheelZoom.enabled() || !event.deltaY) return;
-        if (coverageZoomInProgress) return;
-        const zoom = map.getZoom();
-        if (event.deltaY > 0 && zoom <= map.getMinZoom()) return;
-        if (event.deltaY < 0 && zoom >= map.getMaxZoom()) return;
-        suspendCoverageForZoom();
-        if (coverageWheelTimer !== null) clearTimeout(coverageWheelTimer);
-        coverageWheelTimer = setTimeout(() => {
-            coverageWheelTimer = null;
-            resumeCoverageAfterZoom();
-        }, 250);
-    }
-
-    function onCoverageZoomStart() {
-        coverageZoomInProgress = true;
-        if (coverageWheelTimer !== null) {
-            clearTimeout(coverageWheelTimer);
-            coverageWheelTimer = null;
-        }
-        suspendCoverageForZoom();
-    }
-
-    function onCoverageZoomEnd() {
-        coverageZoomInProgress = false;
-        resumeCoverageAfterZoom();
-    }
-
-    positionCoverageOverlay();
-
-    function flushCoverage() {
-        activeCoverageDisks = pendingCoverageDisks.map((disks) => disks.slice());
-        for (let tier = 0; tier < 3; ++tier) {
-            activeCoverageLines[tier] = walkCoverageSegments(activeCoverageDisks[tier]);
-        }
-        redrawCoverageOverlay();
-    }
-
-    // Each transfer tier is an independent multi-source search. Close its
-    // sources after the matching RAPTOR round, settle it once, and paint it
-    // without clearing earlier tiers. No reverse edge index is needed.
-    function startProgressiveCoverage(token, streaming = false) {
-        const count = walkNodes.length;
-        const heap = makeCoverageHeap();
-        // Old waves check their generation before resuming after every yield.
-        // A different generation can safely reclaim these fixed-size buffers.
-        if (!coverageBufferPool || coverageBufferPool.token === token) {
-            coverageBufferPool = {
-                remaining: Array.from({ length: 4 }, () => new Float32Array(count)),
-                settled: Array.from({ length: 4 }, () => new Uint8Array(count)),
-                token,
-            };
-        }
-        coverageBufferPool.token = token;
-        const { remaining, settled } = coverageBufferPool;
-        for (const array of remaining) array.fill(-1);
-        for (const array of settled) array.fill(0);
-        const sources = Array.from({ length: 3 }, () => new Map());
-        const waveStats = {
-            sources: 0,
-            popped: 0,
-            settled: 0,
-            cpuMs: 0,
-            yields: 0,
-            peakHeap: 0,
-        };
-        const state = {
-            remaining,
-            settled,
-            originInterval: null,
-            originBounds: null,
-            ready: [false, false, false, false],
-        };
-        coverageState = state;
-        const closed = [false, false, false, false];
-        const completed = [false, false, false, false];
-        const pending = [];
-        let started = false;
-        let finishedSources = false;
-        let running = false;
-        let scheduled = false;
-
-        function includeOriginNode(node) {
-            const x = Math.floor(walkNodeXY[2 * node] / (10 * WALK_GRID_METERS));
-            const y = Math.floor(walkNodeXY[2 * node + 1] / (10 * WALK_GRID_METERS));
-            const box = state.originBounds;
-            if (!box) state.originBounds = [x, y, x, y];
-            else {
-                box[0] = Math.min(box[0], x);
-                box[1] = Math.min(box[1], y);
-                box[2] = Math.max(box[2], x);
-                box[3] = Math.max(box[3], y);
-            }
-        }
-
-        function seed(tier, node, budget) {
-            if (!Number.isInteger(node) || node < 0 || budget <= 0) return;
-            if (budget <= remaining[tier][node] + 0.0001) return;
-            remaining[tier][node] = budget;
-            heap.push(-budget, tier * count + node);
-        }
-
-        function begin() {
-            if (started || token !== renderGeneration) return;
-            started = true;
-            profilePhaseStart('Walking coverage wave');
-            const originRadius = Number.isFinite(maxTravelMinutes)
-                ? Math.min(walkRadius, maxTravelMinutes * WALK_SPEED_M_PER_MIN)
-                : walkRadius;
-            if (originRadius > 0) {
-                const xy = project(selectedPoint.lon, selectedPoint.lat);
-                const anchor = snapWalkXY(xy[0], xy[1]);
-                if (anchor) {
-                    // The origin can reach the middle of an edge even when neither
-                    // endpoint is within budget. Preserve that interval for painting.
-                    if (anchor.edgeIndex !== undefined && originRadius > anchor.offset) {
-                        const id = anchor.edgeIndex;
-                        const length = walkEdgeLengths[id];
-                        const direction = walkEdgeDirs[id];
-                        if (length > 0) {
-                            const span = (originRadius - anchor.offset) / length;
-                            state.originInterval = {
-                                id,
-                                from: direction === 2 ? anchor.t : Math.max(0, anchor.t - span),
-                                to: direction === 3 ? anchor.t : Math.min(1, anchor.t + span),
-                            };
-                            includeOriginNode(walkEdgeAB[2 * id]);
-                            includeOriginNode(walkEdgeAB[2 * id + 1]);
-                        }
-                    }
-                    for (const [node, distance] of walkSeeds(anchor)) {
-                        seed(3, node, originRadius - distance);
-                    }
-                }
-            }
-            closed[3] = true;
-            pending.push(3);
-            // Start the small origin search before RAPTOR can occupy the task queue.
-            void expand();
-        }
-
-        function closeTier(tier) {
-            if (token !== renderGeneration || closed[tier]) return;
-            closed[tier] = true;
-            pending.push(tier);
-            start();
-        }
-
-        function finish() {
-            if (token !== renderGeneration) return;
-            begin();
-            for (let tier = 0; tier < 3; ++tier) closeTier(tier);
-            finishedSources = true;
-            start();
-            finishIfIdle();
-        }
-
-        function finishIfIdle() {
-            if (
-                token !== renderGeneration ||
-                !finishedSources ||
-                running ||
-                scheduled ||
-                pending.length ||
-                heap.size
-            )
-                return;
-            profilePhaseEnd('Walking coverage wave', 'settled: ' + waveStats.settled);
-            profileCheckIdle();
-        }
-
-        async function expand() {
-            running = true;
-            while (pending.length && token === renderGeneration) {
-                const activeTier = pending.shift();
-                let hasCoverage = activeTier === 3 && state.originInterval !== null;
-                if (activeTier !== 3) {
-                    for (const [node, radius] of sources[activeTier])
-                        seed(activeTier, node, radius);
-                    sources[activeTier].clear();
-                }
-                while (heap.size && token === renderGeneration) {
-                    const startTime = performance.now();
-                    let processed = 0;
-                    while (
-                        heap.size &&
-                        ((processed & 63) !== 0 || performance.now() - startTime < 8)
-                    ) {
-                        const [negative, packed] = heap.pop();
-                        const tier = Math.floor(packed / count);
-                        const node = packed % count;
-                        const budget = -negative;
-                        waveStats.popped++;
-                        processed++;
-                        if (settled[tier][node] || budget + 0.001 < remaining[tier][node]) continue;
-                        settled[tier][node] = 1;
-                        hasCoverage = true;
-                        if (tier === 3) includeOriginNode(node);
-                        waveStats.settled++;
-                        for (let i = walkOffsets[node]; i < walkOffsets[node + 1]; ++i) {
-                            seed(tier, walkTo[i], budget - walkWeight[i]);
-                        }
-                    }
-                    waveStats.cpuMs += performance.now() - startTime;
-                    waveStats.peakHeap = Math.max(waveStats.peakHeap, heap.size);
-                    if (heap.size) {
-                        waveStats.yields++;
-                        await eventLoopYield();
-                    }
-                }
-                if (token !== renderGeneration) break;
-                completed[activeTier] = true;
-                state.ready[activeTier] = hasCoverage;
-                queueCoverageIndex();
-                // Give painting and routing a chance to run between tiers.
-                if (pending.length) {
-                    waveStats.yields++;
-                    await eventLoopYield();
-                }
-            }
-            running = false;
-            finishIfIdle();
-        }
-
-        function start() {
-            if (!started || running || scheduled || token !== renderGeneration || !pending.length)
-                return;
-            scheduled = true;
-            setTimeout(() => {
-                scheduled = false;
-                if (!running && token === renderGeneration && pending.length) void expand();
-            }, 0);
-        }
-        if (!streaming) {
-            for (let tier = 0; tier < 3; ++tier) {
-                for (const source of pendingCoverageDisks[tier]) {
-                    const node = source.stop.walk_node;
-                    if (node < 0 || source.radius <= 0) continue;
-                    sources[tier].set(node, Math.max(sources[tier].get(node) || -1, source.radius));
-                }
-            }
-            finish();
-        }
-        return {
-            idle() {
-                return finishedSources && !running && !scheduled && !pending.length && !heap.size;
-            },
-            stats() {
-                return {
-                    ...waveStats,
-                    heapSize: heap.size,
-                    running,
-                    started,
-                    completedTiers: completed.slice(),
-                    sourcesClosed: finishedSources,
-                };
-            },
-            begin,
-            closeTier,
-            finish,
-            addSource(tier, stopIndex, arrivalMinutes) {
-                if (token !== renderGeneration || tier < 0 || tier > 2) return;
-                const stop = stops[stopIndex];
-                if (!stop || stop.walk_node < 0) return;
-                const radius = coverageRadiusForArrival(arrivalMinutes);
-                if (radius <= 0) return;
-                waveStats.sources++;
-                const node = stop.walk_node;
-                if (closed[tier]) {
-                    console.warn('Late walking source for completed transport round');
-                    return;
-                }
-                if (radius > (sources[tier].get(node) || -1)) {
-                    sources[tier].set(node, radius);
-                }
-            },
-        };
+        coverageRenderer.setResult(wave.state);
+        profilePhaseStart('Walking coverage wave');
+        return wave;
     }
 
     function stopRouteDetails(stopIndex) {
@@ -3146,7 +1802,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         clearStopPixels();
         if (!shouldShowStopDots()) {
             stopCanvas.style.visibility = 'hidden';
-            profileCheckIdle();
+            checkRenderIdle();
             return;
         }
         stopCanvas.style.visibility = 'visible';
@@ -3158,7 +1814,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         if (stopCanvasRedrawItems.length) {
             stopCanvasRedrawFrame = requestAnimationFrame(paintStopCanvasFrame);
         } else {
-            profileCheckIdle();
+            checkRenderIdle();
         }
     }
 
@@ -3368,220 +2024,17 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         return result;
     }
 
-    function directionsBetween(routeKey, startStopIndex, endStopIndex) {
-        const route = routes[routeKey];
-        const result = [];
-
-        if (!route || !isRouteEnabled(routeKey)) {
-            return result;
-        }
-
-        for (const direction of route.directions) {
-            const startPositions = stopPositions(direction, startStopIndex);
-
-            for (const startPos of startPositions) {
-                for (let endPos = startPos + 1; endPos < direction.stops.length; ++endPos) {
-                    if (direction.stops[endPos] !== endStopIndex) {
-                        continue;
-                    }
-
-                    result.push({
-                        routeKey: routeKey,
-                        direction: direction,
-                        startStopIndex: startStopIndex,
-                        endStopIndex: endStopIndex,
-                        startPos: startPos,
-                        endPos: endPos,
-                        rideStops: endPos - startPos,
-                    });
-                }
-            }
-        }
-
-        return result;
-    }
-
-    function routeSpeedMetersPerMin(routeKey) {
-        const route = routes[routeKey];
-        const mode = route ? route.mode || route.route : 'bus';
-        return MODE_SPEEDS[mode] ?? BUS_SPEED_M_PER_MIN;
-    }
-
-    function legParts(leg) {
-        if (leg.parts && leg.parts.length) {
-            return leg.parts;
-        }
-
-        return [
-            {
-                direction: leg.direction,
-                startPos: leg.startPos,
-                endPos: leg.endPos,
-            },
-        ];
-    }
-
-    function legStartStopIndex(leg) {
-        const parts = legParts(leg);
-
-        for (const part of parts) {
-            if (
-                part &&
-                part.direction &&
-                part.direction.stops &&
-                part.startPos !== undefined &&
-                part.startPos >= 0 &&
-                part.startPos < part.direction.stops.length
-            ) {
-                return part.direction.stops[part.startPos];
-            }
-        }
-
-        return leg.startStopIndex;
-    }
-
-    function legEndStopIndex(leg) {
-        const parts = legParts(leg);
-
-        for (let i = parts.length - 1; i >= 0; --i) {
-            const part = parts[i];
-
-            if (
-                part &&
-                part.direction &&
-                part.direction.stops &&
-                part.endPos !== undefined &&
-                part.endPos >= 0 &&
-                part.endPos < part.direction.stops.length
-            ) {
-                return part.direction.stops[part.endPos];
-            }
-        }
-
-        return leg.endStopIndex;
-    }
-
-    function stopChainDistanceMeters(leg) {
-        let result = 0;
-        let previousEnd = null;
-
-        for (const part of legParts(leg)) {
-            const first = part.direction.stops[part.startPos];
-            if (previousEnd !== null) {
-                result += stopDistanceMeters(previousEnd, first);
-            }
-            for (let pos = part.startPos; pos < part.endPos; ++pos) {
-                const a = part.direction.stops[pos];
-                const b = part.direction.stops[pos + 1];
-                result += stopDistanceMeters(a, b);
-            }
-            previousEnd = part.direction.stops[part.endPos];
-        }
-
-        return result;
-    }
-
-    // OSM-only model: these are estimates, not GTFS departure or travel times.
-    // Distances use consecutive mapped route stops and mode circuity factors.
-    const MODE_DISTANCE_FACTORS = {
-        bus: 1.25,
-        tram: 1.18,
-        trolleybus: 1.25,
-        metro: 1.1,
-        mcc: 1.08,
-        mcd: 1.08,
-        train: 1.08,
-    };
-
-    function legDistanceMeters(leg) {
-        const route = routes[leg.routeKey];
-        const mode = route ? route.mode || route.route : 'bus';
-        const factor = MODE_DISTANCE_FACTORS[mode] ?? 1.2;
-        let distance = 0;
-        let previousEnd = null;
-
-        for (const part of legParts(leg)) {
-            const first = part.direction.stops[part.startPos];
-            if (previousEnd !== null) {
-                distance += stopDistanceMeters(previousEnd, first) * factor;
-            }
-            const edges = part.direction.edge_meters || [];
-            for (let pos = part.startPos; pos < part.endPos; ++pos) {
-                const mapped = edges[pos];
-                if (Number.isFinite(mapped) && mapped > 0) {
-                    distance += mapped;
-                } else {
-                    const a = part.direction.stops[pos];
-                    const b = part.direction.stops[pos + 1];
-                    distance += stopDistanceMeters(a, b) * factor;
-                }
-            }
-            previousEnd = part.direction.stops[part.endPos];
-        }
-        return distance;
-    }
-
-    function legEstimatedMinutes(leg) {
-        const distance = legDistanceMeters(leg);
-        const speed = routeSpeedMetersPerMin(leg.routeKey);
-        // Count same-line terminal dwell in final itinerary metrics too, not
-        // only in the RAPTOR scan (otherwise summaries understate travel time).
-        const terminalMinutes = legParts(leg).reduce(
-            (total, part) => total + (part.terminalMinutes || 0),
-            0,
-        );
-        return {
-            distance: distance,
-            minutes: distance / speed + leg.rideStops * STOP_DELAY_MIN + terminalMinutes,
-        };
-    }
-
-    function prepareItineraryMetrics(itinerary) {
-        if (Number.isFinite(itinerary.generalizedMinutes)) {
-            return itinerary;
-        }
-
-        const walkTime = itinerary.walkMeters / WALK_SPEED_M_PER_MIN;
-        itinerary.walkMinutes = walkTime;
-
-        if (itinerary.type === 'walk') {
-            itinerary.transitMeters = 0;
-            itinerary.boardings = 0;
-            itinerary.totalMinutes = walkTime;
-            itinerary.generalizedMinutes = walkTime * (1.0 + WALK_PREFERENCE_EXTRA);
-            return itinerary;
-        }
-
-        const leg1 = legEstimatedMinutes(itinerary.leg1);
-        let transitMeters = leg1.distance;
-        let transitMinutes = leg1.minutes;
-        let boardings = 1;
-
-        if (itinerary.type === 'transfer' || itinerary.type === 'two-transfer') {
-            const leg2 = legEstimatedMinutes(itinerary.leg2);
-            transitMeters += leg2.distance;
-            transitMinutes += leg2.minutes;
-            boardings = 2;
-        }
-
-        if (itinerary.type === 'two-transfer') {
-            const leg3 = legEstimatedMinutes(itinerary.leg3);
-            transitMeters += leg3.distance;
-            transitMinutes += leg3.minutes;
-            boardings = 3;
-        }
-
-        itinerary.transitMeters = transitMeters;
-        itinerary.boardings = boardings;
-        const waitingMinutes = candidateLegs(itinerary).reduce(
-            (total, leg) => total + boardingWaitForRoute(leg.routeKey),
-            0,
-        );
-        itinerary.totalMinutes = walkTime + transitMinutes + waitingMinutes;
-        itinerary.generalizedMinutes = itinerary.totalMinutes + walkTime * WALK_PREFERENCE_EXTRA;
-
-        return itinerary;
-    }
+    const { routeSpeedMetersPerMin, legEstimatedMinutes, prepareItineraryMetrics } =
+        createTravelMetrics({
+            routes,
+            stopDistanceMeters,
+            MODE_SPEEDS,
+            BUS_SPEED_M_PER_MIN,
+            STOP_DELAY_MIN,
+            WALK_SPEED_M_PER_MIN,
+            WALK_PREFERENCE_EXTRA,
+            boardingWaitForRoute,
+        });
 
     function withinTravelTimeLimit(itinerary) {
         if (!Number.isFinite(maxTravelMinutes)) {
@@ -3590,148 +2043,6 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
 
         prepareItineraryMetrics(itinerary);
         return itinerary.totalMinutes <= maxTravelMinutes + 1e-7;
-    }
-
-    function itineraryTransferCount(itinerary) {
-        if (itinerary.type === 'two-transfer') {
-            return 2;
-        }
-
-        return itinerary.type === 'transfer' ? 1 : 0;
-    }
-
-    function compareItineraries(a, b) {
-        prepareItineraryMetrics(a);
-        prepareItineraryMetrics(b);
-
-        const transferDiff = itineraryTransferCount(a) - itineraryTransferCount(b);
-
-        if (transferDiff !== 0) {
-            return transferDiff;
-        }
-
-        const scoreDiff = a.generalizedMinutes - b.generalizedMinutes;
-
-        if (Math.abs(scoreDiff) > 0.05) {
-            return scoreDiff;
-        }
-
-        if (a.walkMeters !== b.walkMeters) {
-            return a.walkMeters - b.walkMeters;
-        }
-
-        const timeDiff = a.totalMinutes - b.totalMinutes;
-
-        if (Math.abs(timeDiff) > 0.05) {
-            return timeDiff;
-        }
-
-        if (a.rideStops !== b.rideStops) {
-            return a.rideStops - b.rideStops;
-        }
-
-        if (a.transitMeters !== b.transitMeters) {
-            return a.transitMeters - b.transitMeters;
-        }
-
-        return a.initialWalk - b.initialWalk;
-    }
-
-    function roughItineraryMinutes(itinerary) {
-        let boardings = 0;
-
-        if (itinerary.type === 'direct') {
-            boardings = 1;
-        } else if (itinerary.type === 'transfer') {
-            boardings = 2;
-        } else if (itinerary.type === 'two-transfer') {
-            boardings = 3;
-        }
-
-        return (
-            itinerary.walkMeters / WALK_SPEED_M_PER_MIN +
-            itinerary.rideStops * ROUGH_STOP_MIN +
-            (boardings
-                ? candidateLegs(itinerary).reduce(
-                      (total, leg) => total + boardingWaitForRoute(leg.routeKey),
-                      0,
-                  )
-                : 0)
-        );
-    }
-
-    function roughGeneralizedMinutes(itinerary) {
-        const walkTime = itinerary.walkMeters / WALK_SPEED_M_PER_MIN;
-
-        return roughItineraryMinutes(itinerary) + walkTime * WALK_PREFERENCE_EXTRA;
-    }
-
-    function evidenceDominates(a, b) {
-        const noMoreWalk = a.walkMeters <= b.walkMeters + 1.0;
-        const noMoreStops = a.rideStops <= b.rideStops;
-        const strictlyBetter = a.walkMeters < b.walkMeters - 1.0 || a.rideStops < b.rideStops;
-
-        return noMoreWalk && noMoreStops && strictlyBetter;
-    }
-
-    function trimEvidenceBucket(bucket) {
-        if (bucket.length <= MAX_EVIDENCE_PER_PATH) {
-            return bucket;
-        }
-
-        const keep = new Set();
-        let minWalkIndex = 0;
-        let minStopsIndex = 0;
-
-        for (let i = 1; i < bucket.length; ++i) {
-            if (bucket[i].walkMeters < bucket[minWalkIndex].walkMeters) {
-                minWalkIndex = i;
-            }
-
-            if (bucket[i].rideStops < bucket[minStopsIndex].rideStops) {
-                minStopsIndex = i;
-            }
-        }
-
-        keep.add(bucket[minWalkIndex]);
-        keep.add(bucket[minStopsIndex]);
-
-        const ordered = bucket
-            .slice()
-            .sort((a, b) => roughGeneralizedMinutes(a) - roughGeneralizedMinutes(b));
-
-        for (const candidate of ordered) {
-            keep.add(candidate);
-
-            if (keep.size >= MAX_EVIDENCE_PER_PATH) {
-                break;
-            }
-        }
-
-        return Array.from(keep);
-    }
-
-    function updateEvidence(evidence, stopIndex, pathKey, candidate) {
-        if (!withinTravelTimeLimit(candidate)) {
-            return;
-        }
-
-        let byPath = evidence.get(stopIndex);
-
-        if (!byPath) {
-            byPath = new Map();
-            evidence.set(stopIndex, byPath);
-        }
-
-        let bucket = byPath.get(pathKey) || [];
-
-        if (bucket.some((item) => evidenceDominates(item, candidate))) {
-            return;
-        }
-
-        bucket = bucket.filter((item) => !evidenceDominates(candidate, item));
-        bucket.push(candidate);
-        byPath.set(pathKey, trimEvidenceBucket(bucket));
     }
 
     function flattenEvidence(byPath) {
@@ -3746,69 +2057,6 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         }
 
         return result;
-    }
-
-    function bestTransferExtensionPaths(byPath) {
-        const bestByLastRoute = new Map();
-
-        for (const path of flattenEvidence(byPath)) {
-            const routeKey = path.leg2.routeKey;
-            const current = bestByLastRoute.get(routeKey);
-
-            if (!current || roughGeneralizedMinutes(path) < roughGeneralizedMinutes(current)) {
-                bestByLastRoute.set(routeKey, path);
-            }
-        }
-
-        return Array.from(bestByLastRoute.values())
-            .sort((a, b) => roughGeneralizedMinutes(a) - roughGeneralizedMinutes(b))
-            .slice(0, MAX_TRANSFER_EXTENSION_OPTIONS);
-    }
-
-    function addTransferBoardOption(boardEvidence, boardStopIndex, candidate) {
-        if (!withinTravelTimeLimit(candidate)) {
-            return;
-        }
-
-        let options = boardEvidence.get(boardStopIndex) || [];
-        const routeKey = candidate.leg2.routeKey;
-        const existingIndex = options.findIndex((item) => item.leg2.routeKey === routeKey);
-
-        if (existingIndex >= 0) {
-            if (
-                roughGeneralizedMinutes(candidate) >=
-                roughGeneralizedMinutes(options[existingIndex])
-            ) {
-                return;
-            }
-
-            options[existingIndex] = candidate;
-        } else {
-            options.push(candidate);
-        }
-
-        options.sort((a, b) => roughGeneralizedMinutes(a) - roughGeneralizedMinutes(b));
-
-        if (options.length > MAX_TRANSFER_EXTENSION_OPTIONS) {
-            options = options.slice(0, MAX_TRANSFER_EXTENSION_OPTIONS);
-        }
-
-        boardEvidence.set(boardStopIndex, options);
-    }
-
-    function itineraryDominates(a, b) {
-        prepareItineraryMetrics(a);
-        prepareItineraryMetrics(b);
-
-        const noSlower = a.totalMinutes <= b.totalMinutes + 0.1;
-        const noMoreWalk = a.walkMeters <= b.walkMeters + 20.0;
-        const noMoreBoardings = a.boardings <= b.boardings;
-        const strictlyBetter =
-            a.totalMinutes < b.totalMinutes - 0.1 ||
-            a.walkMeters < b.walkMeters - 20.0 ||
-            a.boardings < b.boardings;
-
-        return noSlower && noMoreWalk && noMoreBoardings && strictlyBetter;
     }
 
     function itineraryIdentityKey(itinerary) {
@@ -3901,18 +2149,6 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         return reasonable.sort(compareItineraries).slice(0, MAX_TRIP_ALTERNATIVES);
     }
 
-    function relationKey(direction) {
-        // Distinguish clipped variants of the same OSM relation.
-        if (direction.direction_id !== undefined && direction.direction_id !== null) {
-            return String(direction.direction_id);
-        }
-        if (direction.relation_id !== null && direction.relation_id !== undefined) {
-            return String(direction.relation_id);
-        }
-
-        return [direction.from || '', direction.to || '', direction.stops.join(',')].join(':');
-    }
-
     function findDirectItineraries(targetStopIndex, analysis) {
         const byDirection = analysis.directEvidence.get(targetStopIndex);
 
@@ -3993,7 +2229,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     }
 
     function targetPointKey(point) {
-        return [point.lat.toFixed(6), point.lon.toFixed(6)].join(':');
+        return [point.lat.toFixed(6), point.lon.toFixed(6), point.stopId ?? ''].join(':');
     }
 
     function findPointItineraries(point) {
@@ -4005,7 +2241,11 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         }
 
         const result = [];
-        const directWalk = pointToPointDistanceMeters(selectedPoint, point);
+        const explicitStop = point.stopIndex ?? null;
+        const directWalk =
+            explicitStop === null
+                ? pointToPointDistanceMeters(selectedPoint, point)
+                : pointToStopDistanceMeters(selectedPoint, explicitStop);
 
         if (directWalk <= walkRadius) {
             result.push({
@@ -4019,10 +2259,13 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         }
 
         const analysis = analyzeSelection();
-        const targetStops = findNearbyStops(point.lat, point.lon);
+        const targetContext = explicitStop === null ? walkContextForPoint(point, true) : null;
+        const targetStops = (
+            targetContext ? Array.from(targetContext.stopsReached.keys()) : [explicitStop]
+        ).filter((index) => stops[index].routes.some(isRouteEnabled));
 
         for (const stopIndex of targetStops) {
-            const finalWalk = pointToStopDistanceMeters(point, stopIndex);
+            const finalWalk = targetContext ? targetContext.stopsReached.get(stopIndex) : 0;
 
             const direct = findDirectItineraries(stopIndex, analysis);
 
@@ -4050,529 +2293,6 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         const filtered = filterReasonableItineraries(result);
         cacheSetBounded(itineraryCache, key, filtered, ITINERARY_CACHE_LIMIT);
         return filtered;
-    }
-
-    function geometryLines(geometry) {
-        if (!geometry) {
-            return [];
-        }
-
-        if (geometry.type === 'LineString') {
-            return geometry.coordinates ? [geometry.coordinates] : [];
-        }
-
-        if (geometry.type === 'MultiLineString') {
-            return geometry.coordinates || [];
-        }
-
-        if (geometry.type === 'GeometryCollection') {
-            const result = [];
-
-            for (const item of geometry.geometries || []) {
-                result.push(...geometryLines(item));
-            }
-
-            return result;
-        }
-
-        return [];
-    }
-
-    function segmentLengthMeters(a, b) {
-        const ax = project(a[0], a[1]);
-        const bx = project(b[0], b[1]);
-        return Math.hypot(ax[0] - bx[0], ax[1] - bx[1]);
-    }
-
-    function orderedDirectionParts(direction) {
-        const sourceLines = geometryLines(direction.geometry)
-            .filter((line) => line && line.length >= 2)
-            .map((line) => line.map((coord) => [coord[0], coord[1]]));
-        const parts = [];
-        let current = null;
-
-        for (const line of sourceLines) {
-            if (!current) {
-                current = line.slice();
-                continue;
-            }
-
-            const currentEnd = current[current.length - 1];
-            const gap = segmentLengthMeters(currentEnd, line[0]);
-
-            if (gap <= 3.0) {
-                if (gap <= 0.5) {
-                    current.push(...line.slice(1));
-                } else {
-                    current.push(...line);
-                }
-            } else {
-                parts.push(current);
-                current = line.slice();
-            }
-        }
-
-        if (current) {
-            parts.push(current);
-        }
-
-        return parts;
-    }
-
-    function projectStopToSegment(stop, segment) {
-        const a = segment.aXY;
-        const b = segment.bXY;
-        const vx = b[0] - a[0];
-        const vy = b[1] - a[1];
-        const length2 = vx * vx + vy * vy;
-        let t = 0;
-
-        if (length2 > 0) {
-            t = ((stop.x - a[0]) * vx + (stop.y - a[1]) * vy) / length2;
-            t = Math.max(0, Math.min(1, t));
-        }
-
-        const x = a[0] + vx * t;
-        const y = a[1] + vy * t;
-        const distance = Math.hypot(stop.x - x, stop.y - y);
-        const lon = segment.a[0] + (segment.b[0] - segment.a[0]) * t;
-        const lat = segment.a[1] + (segment.b[1] - segment.a[1]) * t;
-
-        return {
-            distance: distance,
-            progress: segment.order + t,
-            partIndex: segment.partIndex,
-            segmentIndex: segment.segmentIndex,
-            t: t,
-            coord: [lon, lat],
-        };
-    }
-
-    function chooseStopAnchor(segments, stopIndex, minProgress) {
-        const stop = stops[stopIndex];
-        let best = null;
-
-        for (const segment of segments) {
-            if (segment.order + 1 < minProgress) {
-                continue;
-            }
-
-            const candidate = projectStopToSegment(stop, segment);
-
-            if (candidate.progress + 1e-7 < minProgress) {
-                continue;
-            }
-
-            if (!best || candidate.distance < best.distance) {
-                best = candidate;
-                continue;
-            }
-
-            if (
-                Math.abs(candidate.distance - best.distance) <= 5.0 &&
-                candidate.progress < best.progress
-            ) {
-                best = candidate;
-            }
-        }
-
-        return best;
-    }
-
-    function getDirectionShape(direction) {
-        const cached = directionShapeCache.get(direction);
-
-        if (cached) {
-            return cached;
-        }
-
-        const parts = orderedDirectionParts(direction);
-        const segments = [];
-        let order = 0;
-
-        parts.forEach((part, partIndex) => {
-            for (let i = 0; i + 1 < part.length; ++i) {
-                segments.push({
-                    order: order,
-                    partIndex: partIndex,
-                    segmentIndex: i,
-                    a: part[i],
-                    b: part[i + 1],
-                    aXY: project(part[i][0], part[i][1]),
-                    bXY: project(part[i + 1][0], part[i + 1][1]),
-                });
-                ++order;
-            }
-        });
-
-        const anchors = [];
-        let minProgress = 0;
-
-        for (const stopIndex of direction.stops) {
-            const anchor = chooseStopAnchor(segments, stopIndex, minProgress);
-
-            anchors.push(anchor);
-
-            if (anchor) {
-                minProgress = anchor.progress + 1e-6;
-            }
-        }
-
-        const shape = {
-            parts: parts,
-            anchors: anchors,
-        };
-
-        directionShapeCache.set(direction, shape);
-        return shape;
-    }
-
-    function pushUniqueCoord(target, coord) {
-        if (target.length === 0) {
-            target.push(coord);
-            return;
-        }
-
-        const last = target[target.length - 1];
-
-        if (last[0] === coord[0] && last[1] === coord[1]) {
-            return;
-        }
-
-        target.push(coord);
-    }
-
-    function samePartSegment(part, start, end) {
-        const result = [];
-
-        pushUniqueCoord(result, start.coord);
-
-        if (start.segmentIndex === end.segmentIndex) {
-            pushUniqueCoord(result, end.coord);
-            return result;
-        }
-
-        for (let i = start.segmentIndex + 1; i <= end.segmentIndex; ++i) {
-            pushUniqueCoord(result, part[i]);
-        }
-
-        pushUniqueCoord(result, end.coord);
-        return result;
-    }
-
-    function firstPartSegment(part, start) {
-        const result = [];
-
-        pushUniqueCoord(result, start.coord);
-
-        for (let i = start.segmentIndex + 1; i < part.length; ++i) {
-            pushUniqueCoord(result, part[i]);
-        }
-
-        return result;
-    }
-
-    function lastPartSegment(part, end) {
-        const result = [];
-
-        for (let i = 0; i <= end.segmentIndex; ++i) {
-            pushUniqueCoord(result, part[i]);
-        }
-
-        pushUniqueCoord(result, end.coord);
-        return result;
-    }
-
-    function routeSinglePartGeometry(part) {
-        const direction = part.direction;
-        const startPos = part.startPos;
-        const endPos = part.endPos;
-
-        if (startPos === undefined || endPos === undefined || startPos < 0 || endPos <= startPos) {
-            return null;
-        }
-
-        const shape = getDirectionShape(direction);
-        const start = shape.anchors[startPos];
-        const end = shape.anchors[endPos];
-
-        if (!start || !end || end.progress <= start.progress) {
-            return null;
-        }
-
-        if (start.partIndex === end.partIndex) {
-            const coordinates = samePartSegment(shape.parts[start.partIndex], start, end);
-
-            if (coordinates.length < 2) {
-                return null;
-            }
-
-            return {
-                type: 'LineString',
-                coordinates: coordinates,
-            };
-        }
-
-        const lines = [];
-        const first = firstPartSegment(shape.parts[start.partIndex], start);
-
-        if (first.length >= 2) {
-            lines.push(first);
-        }
-
-        for (let partIndex = start.partIndex + 1; partIndex < end.partIndex; ++partIndex) {
-            const part = shape.parts[partIndex];
-
-            if (part.length >= 2) {
-                lines.push(part);
-            }
-        }
-
-        const last = lastPartSegment(shape.parts[end.partIndex], end);
-
-        if (last.length >= 2) {
-            lines.push(last);
-        }
-
-        if (lines.length === 0) {
-            return null;
-        }
-
-        if (lines.length === 1) {
-            return {
-                type: 'LineString',
-                coordinates: lines[0],
-            };
-        }
-
-        return {
-            type: 'MultiLineString',
-            coordinates: lines,
-        };
-    }
-
-    function stopChainGeometry(direction, startPos, endPos) {
-        if (!direction || !direction.stops || endPos <= startPos) {
-            return null;
-        }
-
-        const coords = [];
-
-        for (let pos = startPos; pos <= endPos; ++pos) {
-            const stop = stops[direction.stops[pos]];
-
-            if (!stop || !Number.isFinite(stop.lon) || !Number.isFinite(stop.lat)) {
-                continue;
-            }
-
-            const coord = [stop.lon, stop.lat];
-            const previous = coords[coords.length - 1];
-
-            if (!previous || previous[0] !== coord[0] || previous[1] !== coord[1]) {
-                coords.push(coord);
-            }
-        }
-
-        if (coords.length < 2) {
-            return null;
-        }
-
-        return { type: 'LineString', coordinates: coords };
-    }
-
-    function routeSegmentGeometry(leg) {
-        const lines = [];
-
-        for (const part of legParts(leg)) {
-            if (part.endPos <= part.startPos) {
-                continue;
-            }
-
-            // Rail route ways may be incomplete or unordered in OSM.
-            // Never hide an otherwise reachable segment merely because map
-            // matching failed: join its ordered stations as a fallback.
-            const geometry =
-                routeSinglePartGeometry(part) ||
-                stopChainGeometry(part.direction, part.startPos, part.endPos);
-
-            if (geometry) {
-                lines.push(...geometryLines(geometry));
-            }
-        }
-
-        if (lines.length === 0) {
-            return null;
-        }
-
-        if (lines.length === 1) {
-            return {
-                type: 'LineString',
-                coordinates: lines[0],
-            };
-        }
-
-        return {
-            type: 'MultiLineString',
-            coordinates: lines,
-        };
-    }
-
-    function fallbackTripLegLatLngs(leg) {
-        const result = [];
-
-        function pushStop(stopIndex) {
-            const stop = stops[stopIndex];
-
-            if (!stop) {
-                return;
-            }
-
-            const latlng = [stop.lat, stop.lon];
-            const last = result[result.length - 1];
-
-            if (last && last[0] === latlng[0] && last[1] === latlng[1]) {
-                return;
-            }
-
-            result.push(latlng);
-        }
-
-        for (const part of legParts(leg)) {
-            if (!part || !part.direction || !part.direction.stops) {
-                continue;
-            }
-
-            const startPos = Math.max(0, Number(part.startPos) || 0);
-            const endPos = Math.min(part.direction.stops.length - 1, Number(part.endPos) || 0);
-
-            if (endPos < startPos) {
-                continue;
-            }
-
-            for (let pos = startPos; pos <= endPos; ++pos) {
-                pushStop(part.direction.stops[pos]);
-            }
-        }
-
-        return result;
-    }
-
-    function tripGeometryEndpointDistanceMeters(latlng, stopIndex) {
-        const stop = stops[stopIndex];
-
-        if (
-            !stop ||
-            !latlng ||
-            latlng.length < 2 ||
-            !Number.isFinite(latlng[0]) ||
-            !Number.isFinite(latlng[1])
-        ) {
-            return Infinity;
-        }
-
-        const xy = project(latlng[1], latlng[0]);
-        return Math.hypot(stop.x - xy[0], stop.y - xy[1]);
-    }
-
-    function tripEdgeGeometryLines(direction, startPos, endPos) {
-        const startStopIndex = direction.stops[startPos];
-        const endStopIndex = direction.stops[endPos];
-        const fallback = [
-            [stops[startStopIndex].lat, stops[startStopIndex].lon],
-            [stops[endStopIndex].lat, stops[endStopIndex].lon],
-        ];
-
-        try {
-            const geometry = routeSinglePartGeometry({
-                direction: direction,
-                startPos: startPos,
-                endPos: endPos,
-            });
-
-            if (!geometry) {
-                return [fallback];
-            }
-
-            const lines = geometryLines(geometry)
-                .filter((line) => line && line.length >= 2)
-                .map((line) =>
-                    line
-                        .map((coord) => [coord[1], coord[0]])
-                        .filter(
-                            (latlng) => Number.isFinite(latlng[0]) && Number.isFinite(latlng[1]),
-                        ),
-                )
-                .filter((line) => line.length >= 2);
-
-            if (!lines.length) {
-                return [fallback];
-            }
-
-            const first = lines[0][0];
-            const lastLine = lines[lines.length - 1];
-            const last = lastLine[lastLine.length - 1];
-            const startError = tripGeometryEndpointDistanceMeters(first, startStopIndex);
-            const endError = tripGeometryEndpointDistanceMeters(last, endStopIndex);
-
-            /*
-             * A route geometry can pass close to the same stop several times.
-             * If map matching selected another branch of a loop, reject only
-             * this stop-to-stop edge instead of corrupting the whole trip leg.
-             */
-            if (startError > 250.0 || endError > 250.0) {
-                console.warn(
-                    'Trip edge geometry rejected',
-                    startError,
-                    endError,
-                    startStopIndex,
-                    endStopIndex,
-                );
-                return [fallback];
-            }
-
-            return lines;
-        } catch (error) {
-            console.warn('Trip edge geometry fallback', error, startStopIndex, endStopIndex);
-            return [fallback];
-        }
-    }
-
-    function tripLegLatLngLines(leg) {
-        const result = [];
-        const route = routes[leg.routeKey];
-
-        for (const part of legParts(leg)) {
-            if (!part || !part.direction || !part.direction.stops) {
-                continue;
-            }
-
-            const directionBelongsToRoute =
-                route && route.directions && route.directions.includes(part.direction);
-
-            if ((part.routeKey && part.routeKey !== leg.routeKey) || !directionBelongsToRoute) {
-                console.error(
-                    'Trip leg/geometry route mismatch',
-                    leg.routeKey,
-                    part.routeKey,
-                    relationKey(part.direction),
-                );
-                continue;
-            }
-
-            const startPos = Math.max(0, Number(part.startPos) || 0);
-            const endPos = Math.min(part.direction.stops.length - 1, Number(part.endPos) || 0);
-
-            for (let pos = startPos; pos < endPos; ++pos) {
-                result.push(...tripEdgeGeometryLines(part.direction, pos, pos + 1));
-            }
-        }
-
-        if (result.length) {
-            return result;
-        }
-
-        const fallback = fallbackTripLegLatLngs(leg);
-        return fallback.length >= 2 ? [fallback] : [];
     }
 
     function drawTripRouteLeg(leg, color) {
@@ -4668,10 +2388,14 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         return drawn;
     }
 
-    function drawTripWalk(lat1, lon1, lat2, lon2) {
+    function drawTripWalk(lat1, lon1, lat2, lon2, fromStop = null, toStop = null) {
         const start = project(lon1, lat1);
         const end = project(lon2, lat2);
-        const xy = walkPolylineXY(start, end);
+        const startNode = fromStop === null ? null : stops[fromStop]?.walk_node;
+        const endNode = toStop === null ? null : stops[toStop]?.walk_node;
+        if (startNode === undefined || endNode === undefined || startNode < 0 || endNode < 0)
+            return;
+        const xy = walkPolylineXY(start, end, walkRadius, startNode, endNode);
         if (!xy) return;
         L.polyline(xy.map(walkXYToLatLng), {
             color: transportBootTheme.dark ? '#c3cbd6' : '#555',
@@ -4846,7 +2570,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     }
 
     function renderTrip(point) {
-        if (geometryState === 'deferred' || geometryState === 'loading') {
+        if (geometryLoader.needsLoad()) {
             clearResult();
             const token = renderGeneration;
             void ensureRouteGeometry().then(() => {
@@ -4895,7 +2619,14 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         const itinerary = itineraries[tripAlternativeIndex];
 
         if (itinerary.type === 'walk') {
-            drawTripWalk(selectedPoint.lat, selectedPoint.lon, point.lat, point.lon);
+            drawTripWalk(
+                selectedPoint.lat,
+                selectedPoint.lon,
+                point.lat,
+                point.lon,
+                null,
+                point.stopIndex ?? null,
+            );
             addTripStep(
                 TEXT.walkPrefix +
                     minutesForMeters(itinerary.walkMeters).toFixed(1) +
@@ -4922,7 +2653,14 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
             return;
         }
 
-        drawTripWalk(selectedPoint.lat, selectedPoint.lon, board.lat, board.lon);
+        drawTripWalk(
+            selectedPoint.lat,
+            selectedPoint.lon,
+            board.lat,
+            board.lon,
+            null,
+            leg1StartStopIndex,
+        );
         drawTripMarker(leg1StartStopIndex, TEXT.boarding, '#1565c0');
         drawTripRouteLeg(leg1, '#1565c0');
 
@@ -4950,7 +2688,9 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
 
         if (itinerary.type === 'direct') {
             drawTripMarker(targetStopIndex, TEXT.destination, '#1565c0');
-            drawTripWalk(targetStop.lat, targetStop.lon, point.lat, point.lon);
+            if (point.stopIndex === undefined) {
+                drawTripWalk(targetStop.lat, targetStop.lon, point.lat, point.lon, targetStopIndex);
+            }
             addFinalWalkStep(targetStop, itinerary.finalWalk || 0);
             return;
         }
@@ -4969,14 +2709,24 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         drawTripMarker(itinerary.transferAlightStopIndex, TEXT.transferExit, '#1565c0');
         drawTripMarker(itinerary.transferBoardStopIndex, TEXT.transferBoarding, '#ef6c00');
 
-        if (itinerary.transferAlightStopIndex !== itinerary.transferBoardStopIndex) {
-            drawTripWalk(alight1.lat, alight1.lon, transferBoard.lat, transferBoard.lon);
+        if (
+            !itinerary.transferEstimated &&
+            itinerary.transferAlightStopIndex !== itinerary.transferBoardStopIndex
+        ) {
+            drawTripWalk(
+                alight1.lat,
+                alight1.lon,
+                transferBoard.lat,
+                transferBoard.lon,
+                itinerary.transferAlightStopIndex,
+                itinerary.transferBoardStopIndex,
+            );
         }
 
         drawTripRouteLeg(leg2, '#ef6c00');
 
         addTripStep(
-            TEXT.transferWalkPrefix +
+            (itinerary.transferEstimated ? TEXT.estimatedTransferPrefix : TEXT.transferWalkPrefix) +
                 minutesForMeters(itinerary.transferWalk).toFixed(1) +
                 TEXT.minutesColon +
                 escapeHtml(alight1.name || TEXT.stop) +
@@ -5003,7 +2753,9 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
 
         if (itinerary.type === 'transfer') {
             drawTripMarker(targetStopIndex, TEXT.destination, '#ef6c00');
-            drawTripWalk(targetStop.lat, targetStop.lon, point.lat, point.lon);
+            if (point.stopIndex === undefined) {
+                drawTripWalk(targetStop.lat, targetStop.lon, point.lat, point.lon, targetStopIndex);
+            }
             addFinalWalkStep(targetStop, itinerary.finalWalk || 0);
             return;
         }
@@ -5022,17 +2774,24 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         drawTripMarker(itinerary.secondTransferAlightStopIndex, TEXT.transferExit, '#ef6c00');
         drawTripMarker(itinerary.secondTransferBoardStopIndex, TEXT.transferBoarding, '#7c3aed');
 
-        if (itinerary.secondTransferAlightStopIndex !== itinerary.secondTransferBoardStopIndex) {
+        if (
+            !itinerary.secondTransferEstimated &&
+            itinerary.secondTransferAlightStopIndex !== itinerary.secondTransferBoardStopIndex
+        ) {
             drawTripWalk(
                 alight2.lat,
                 alight2.lon,
                 secondTransferBoard.lat,
                 secondTransferBoard.lon,
+                itinerary.secondTransferAlightStopIndex,
+                itinerary.secondTransferBoardStopIndex,
             );
         }
 
         addTripStep(
-            TEXT.transferWalkPrefix +
+            (itinerary.secondTransferEstimated
+                ? TEXT.estimatedTransferPrefix
+                : TEXT.transferWalkPrefix) +
                 minutesForMeters(itinerary.secondTransferWalk).toFixed(1) +
                 TEXT.minutesColon +
                 escapeHtml(alight2.name || TEXT.stop) +
@@ -5058,7 +2817,9 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
             'trip-step-leg3',
         );
 
-        drawTripWalk(targetStop.lat, targetStop.lon, point.lat, point.lon);
+        if (point.stopIndex === undefined) {
+            drawTripWalk(targetStop.lat, targetStop.lon, point.lat, point.lon, targetStopIndex);
+        }
         addFinalWalkStep(targetStop, itinerary.finalWalk || 0);
     }
 
@@ -5069,6 +2830,10 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
 
         const wrapped = map.wrapLatLng([point.lat, point.lon]);
         targetPoint = { lat: wrapped.lat, lon: wrapped.lng };
+        if (Number.isInteger(point.stopIndex) && stops[point.stopIndex]) {
+            targetPoint.stopIndex = point.stopIndex;
+            targetPoint.stopId = stops[point.stopIndex].id;
+        }
         // A pending reachability run must not paint over a destination trip.
         profileAbort('new destination');
         ++renderGeneration;
@@ -5090,6 +2855,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         showTripToPoint({
             lat: stop.lat,
             lon: stop.lon,
+            stopIndex,
         });
     }
 
@@ -5126,7 +2892,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                 continue;
             }
 
-            if (endPos + 1 < current.startPos || current.endPos + 1 < startPos) {
+            if (endPos < current.startPos || current.endPos < startPos) {
                 continue;
             }
 
@@ -5159,108 +2925,10 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         });
     }
 
-    // OSM describes route topology, not vehicle blocks. The reachability model
-    // allows *estimated* same-line terminal turnaround only for an unambiguous
-    // reciprocal pair of directions sharing a corridor and both endpoints.
-    // Explicit roundtrip=yes with coincident endpoints is also a loop. None of
-    // these static inferences establishes a scheduled in-seat GTFS block transfer.
-    const routeContinuationCache = new WeakMap();
-    const ALLOW_INFERRED_THROUGH_SERVICE = transportConfig.infer_through_service;
-    const LOOP_TERMINAL_RADIUS_M = 180.0;
-    const LOOP_CORRIDOR_RADIUS_M = 130.0;
-    const LOOP_TURNAROUND_MIN = 3.0;
-
-    function directionHasSharedCorridor(a, b) {
-        const found = [];
-        for (const aStop of a.stops.slice(1, -1)) {
-            if (
-                !b.stops
-                    .slice(1, -1)
-                    .some((bStop) => stopDistanceMeters(aStop, bStop) <= LOOP_CORRIDOR_RADIUS_M)
-            ) {
-                continue;
-            }
-            if (found.every((old) => stopDistanceMeters(old, aStop) > LOOP_CORRIDOR_RADIUS_M)) {
-                found.push(aStop);
-                if (found.length >= 3) return true;
-            }
-        }
-        return false;
-    }
-
-    function routeDirectionContinuations(route) {
-        if (!route) return new Map();
-        const cached = routeContinuationCache.get(route);
-        if (cached) return cached;
-        const directions = (route.directions || []).filter(
-            (direction) => !direction.no_inferred_continuation,
-        );
-        const result = new Map();
-        const surface = ['bus', 'tram', 'trolleybus'].includes(route.mode || route.route);
-        if (!surface || !ALLOW_INFERRED_THROUGH_SERVICE) {
-            routeContinuationCache.set(route, result);
-            return result;
-        }
-        for (const arriving of directions) {
-            const a = arriving.stops || [];
-            if (a.length < 2) continue;
-            const last = a[a.length - 1];
-            const selfLoop = String(arriving.roundtrip || '').toLowerCase() === 'yes';
-            const sameStopLoop = a[0] === last;
-            if (
-                (selfLoop || sameStopLoop) &&
-                stopDistanceMeters(last, a[0]) <= LOOP_TERMINAL_RADIUS_M
-            ) {
-                result.set(relationKey(arriving), [{ direction: arriving, terminalMinutes: 0 }]);
-                continue;
-            }
-            // The two half-trips need reciprocal endpoints, an overlapping
-            // corridor and a unique partner. Merely equal ref or route_master
-            // is intentionally insufficient.
-            const candidates = directions.filter((departing) => {
-                const b = departing.stops || [];
-                return (
-                    departing !== arriving &&
-                    b.length >= 4 &&
-                    a.length >= 4 &&
-                    arriving.relation_id !== departing.relation_id &&
-                    stopDistanceMeters(last, b[0]) <= LOOP_TERMINAL_RADIUS_M &&
-                    stopDistanceMeters(a[0], b[b.length - 1]) <= LOOP_TERMINAL_RADIUS_M &&
-                    directionHasSharedCorridor(arriving, departing)
-                );
-            });
-            if (candidates.length === 1) {
-                const other = candidates[0];
-                const reverseCandidates = directions.filter((test) => {
-                    const b = test.stops || [];
-                    return (
-                        test !== other &&
-                        b.length >= 4 &&
-                        test.relation_id !== other.relation_id &&
-                        stopDistanceMeters(other.stops[other.stops.length - 1], b[0]) <=
-                            LOOP_TERMINAL_RADIUS_M &&
-                        stopDistanceMeters(other.stops[0], b[b.length - 1]) <=
-                            LOOP_TERMINAL_RADIUS_M &&
-                        directionHasSharedCorridor(other, test)
-                    );
-                });
-                if (reverseCandidates.length === 1 && reverseCandidates[0] === arriving) {
-                    result.set(relationKey(arriving), [
-                        {
-                            direction: other,
-                            terminalMinutes: LOOP_TURNAROUND_MIN,
-                        },
-                    ]);
-                }
-            }
-        }
-        routeContinuationCache.set(route, result);
-        return result;
-    }
-
-    function cloneRouteLegParts(parts) {
-        return parts.slice();
-    }
+    const routeDirectionContinuations = createContinuationPolicy({
+        stopDistanceMeters,
+        allowInferred: transportConfig.infer_through_service,
+    });
 
     function routeLegPathKey(leg) {
         return legParts(leg)
@@ -5275,150 +2943,6 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                     String(part.endPos),
             )
             .join('>');
-    }
-
-    function routeLegsFromBoard(routeKey, startDirection, startPos) {
-        const cacheKey = routeKey + '|' + relationKey(startDirection) + '|' + String(startPos);
-        const cached = cacheGetRecent(routeLegTraversalCache, cacheKey);
-
-        if (cached) {
-            return cached;
-        }
-
-        const route = routes[routeKey];
-
-        if (
-            !route ||
-            !startDirection.stops ||
-            startPos < 0 ||
-            startPos >= startDirection.stops.length
-        ) {
-            return [];
-        }
-
-        const continuations = routeDirectionContinuations(route);
-        const startStopIndex = startDirection.stops[startPos];
-        const initialParts = [
-            {
-                routeKey: routeKey,
-                direction: startDirection,
-                startPos: startPos,
-                endPos: startPos,
-            },
-        ];
-        const queue = [
-            {
-                direction: startDirection,
-                pos: startPos,
-                parts: initialParts,
-                rideStops: 0,
-                rideMinutes: 0,
-            },
-        ];
-        const bestStateMinutes = new Map();
-        const result = [];
-        const EPSILON = 1e-7;
-
-        bestStateMinutes.set(relationKey(startDirection) + ':' + String(startPos), 0);
-
-        while (queue.length) {
-            queue.sort((a, b) => a.rideMinutes - b.rideMinutes);
-            const state = queue.shift();
-            const stateKey = relationKey(state.direction) + ':' + String(state.pos);
-            const known = bestStateMinutes.get(stateKey);
-
-            if (known !== undefined && state.rideMinutes > known + EPSILON) {
-                continue;
-            }
-
-            if (state.pos + 1 < state.direction.stops.length) {
-                const nextPos = state.pos + 1;
-                const edge = {
-                    routeKey: routeKey,
-                    direction: state.direction,
-                    startStopIndex: state.direction.stops[state.pos],
-                    endStopIndex: state.direction.stops[nextPos],
-                    startPos: state.pos,
-                    endPos: nextPos,
-                    rideStops: 1,
-                };
-                const edgeMinutes = legEstimatedMinutes(edge).minutes;
-                const nextMinutes = state.rideMinutes + edgeMinutes;
-                const nextParts = cloneRouteLegParts(state.parts);
-                const lastIndex = nextParts.length - 1;
-                nextParts[lastIndex] = { ...nextParts[lastIndex], endPos: nextPos };
-                const nextRideStops = state.rideStops + 1;
-                const nextStopIndex = state.direction.stops[nextPos];
-                const leg = {
-                    routeKey: routeKey,
-                    direction: startDirection,
-                    startStopIndex: startStopIndex,
-                    endStopIndex: nextStopIndex,
-                    startPos: startPos,
-                    endPos: nextPos,
-                    rideStops: nextRideStops,
-                    parts: nextParts,
-                };
-
-                result.push(leg);
-
-                const nextStateKey = relationKey(state.direction) + ':' + String(nextPos);
-                const previous = bestStateMinutes.get(nextStateKey);
-
-                if (previous === undefined || nextMinutes + EPSILON < previous) {
-                    bestStateMinutes.set(nextStateKey, nextMinutes);
-                    queue.push({
-                        direction: state.direction,
-                        pos: nextPos,
-                        parts: nextParts,
-                        rideStops: nextRideStops,
-                        rideMinutes: nextMinutes,
-                    });
-                }
-
-                continue;
-            }
-
-            const nextDirections = continuations.get(relationKey(state.direction)) || [];
-
-            for (const next of nextDirections) {
-                const nextDirection = next.direction;
-                if (!nextDirection.stops || nextDirection.stops.length === 0) {
-                    continue;
-                }
-
-                const nextStateKey = relationKey(nextDirection) + ':0';
-                const previous = bestStateMinutes.get(nextStateKey);
-
-                const connectingDistance =
-                    stopDistanceMeters(state.direction.stops[state.pos], nextDirection.stops[0]) *
-                    MODE_DISTANCE_FACTORS[route.mode || route.route];
-                const connectingMinutes = connectingDistance / routeSpeedMetersPerMin(routeKey);
-                const nextMinutes = state.rideMinutes + connectingMinutes + next.terminalMinutes;
-                if (previous !== undefined && previous <= nextMinutes + EPSILON) {
-                    continue;
-                }
-                const nextParts = cloneRouteLegParts(state.parts);
-                nextParts.push({
-                    routeKey: routeKey,
-                    direction: nextDirection,
-                    startPos: 0,
-                    endPos: 0,
-                    terminalMinutes: next.terminalMinutes,
-                });
-                bestStateMinutes.set(nextStateKey, nextMinutes);
-                queue.push({
-                    direction: nextDirection,
-                    pos: 0,
-                    parts: nextParts,
-                    rideStops: state.rideStops,
-                    rideMinutes: nextMinutes,
-                });
-            }
-        }
-
-        cacheSetBounded(routeLegTraversalCache, cacheKey, result, 256);
-        return result;
     }
 
     function* collectReachableRouteDataSteps(evidence, legName) {
@@ -5498,24 +3022,6 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         }
 
         return result;
-    }
-
-    function directionStopRole(direction, pos) {
-        if (!direction || !direction.stop_roles) {
-            return '';
-        }
-
-        return direction.stop_roles[pos] || '';
-    }
-
-    function stopAllowsBoarding(direction, pos) {
-        const role = directionStopRole(direction, pos);
-        return !role.endsWith('_exit_only');
-    }
-
-    function stopAllowsAlighting(direction, pos) {
-        const role = directionStopRole(direction, pos);
-        return !role.endsWith('_entry_only');
     }
 
     function normalizedStopName(stopIndex) {
@@ -5631,502 +3137,43 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         ].join(':');
     }
 
-    function cloneLegParts(parts) {
-        return parts.slice();
-    }
-
-    function initialRideLeg(routeKey, direction, boardPos) {
-        const stopIndex = direction.stops[boardPos];
-
-        return {
-            routeKey: routeKey,
-            direction: direction,
-            startStopIndex: stopIndex,
-            endStopIndex: stopIndex,
-            startPos: boardPos,
-            endPos: boardPos,
-            rideStops: 0,
-            parts: [
-                {
-                    routeKey: routeKey,
-                    direction: direction,
-                    startPos: boardPos,
-                    endPos: boardPos,
-                },
-            ],
-        };
-    }
-
-    function extendRideLeg(leg, direction, nextPos) {
-        const parts = cloneLegParts(leg.parts);
-        const index = parts.length - 1;
-        parts[index] = { ...parts[index], endPos: nextPos };
-
-        return {
-            ...leg,
-            endStopIndex: direction.stops[nextPos],
-            endPos: nextPos,
-            rideStops: leg.rideStops + 1,
-            parts: parts,
-        };
-    }
-
-    function continueRideLeg(leg, nextDirection, terminalMinutes = 0) {
-        const parts = cloneLegParts(leg.parts);
-        parts.push({
-            routeKey: leg.routeKey,
-            direction: nextDirection,
-            startPos: 0,
-            endPos: 0,
-            terminalMinutes: terminalMinutes,
-        });
-
-        return {
-            ...leg,
-            endStopIndex: nextDirection.stops[0],
-            endPos: 0,
-            parts: parts,
-        };
-    }
-
-    function itineraryFromRaptorState(state) {
-        const legs = state.legs.concat([state.currentLeg]);
-        const transferCount = state.transfersUsed;
-        const walkMinutes = state.walkMeters / WALK_SPEED_M_PER_MIN;
-        const candidate = {
-            type:
-                transferCount === 0 ? 'direct' : transferCount === 1 ? 'transfer' : 'two-transfer',
-            walkMeters: state.walkMeters,
-            walkMinutes: walkMinutes,
-            rideStops: state.rideStops,
-            initialWalk: state.initialWalk,
-            transitMeters: state.transitMeters,
-            boardings: transferCount + 1,
-            totalMinutes: state.elapsedMinutes,
-            generalizedMinutes: state.elapsedMinutes + walkMinutes * WALK_PREFERENCE_EXTRA,
-            leg1: legs[0],
-        };
-
-        if (transferCount >= 1) {
-            const transfer = state.transfers[0];
-            candidate.leg2 = legs[1];
-            candidate.transferWalk = transfer.walkMeters;
-            candidate.transferAlightStopIndex = transfer.alightStopIndex;
-            candidate.transferBoardStopIndex = transfer.boardStopIndex;
-        }
-
-        if (transferCount >= 2) {
-            const transfer = state.transfers[1];
-            candidate.leg3 = legs[2];
-            candidate.secondTransferWalk = transfer.walkMeters;
-            candidate.secondTransferAlightStopIndex = transfer.alightStopIndex;
-            candidate.secondTransferBoardStopIndex = transfer.boardStopIndex;
-        }
-
-        return candidate;
-    }
-
-    function candidateLegs(candidate) {
-        const result = [];
-
-        if (candidate.leg1) {
-            result.push(candidate.leg1);
-        }
-
-        if (candidate.leg2) {
-            result.push(candidate.leg2);
-        }
-
-        if (candidate.leg3) {
-            result.push(candidate.leg3);
-        }
-
-        return result;
-    }
-
-    function candidateTransfers(candidate) {
-        const result = [];
-
-        if (candidate.leg2) {
-            result.push({
-                alightStopIndex: candidate.transferAlightStopIndex,
-                boardStopIndex: candidate.transferBoardStopIndex,
-                walkMeters: candidate.transferWalk || 0,
-            });
-        }
-
-        if (candidate.leg3) {
-            result.push({
-                alightStopIndex: candidate.secondTransferAlightStopIndex,
-                boardStopIndex: candidate.secondTransferBoardStopIndex,
-                walkMeters: candidate.secondTransferWalk || 0,
-            });
-        }
-
-        return result;
-    }
-
-    function searchEvidencePathKey(candidate) {
-        return candidateLegs(candidate)
-            .map(
-                (leg) =>
-                    leg.routeKey +
-                    ':' +
-                    String(legStartStopIndex(leg)) +
-                    '-' +
-                    String(legEndStopIndex(leg)) +
-                    ':' +
-                    routeLegPathKey(leg),
-            )
-            .join('>');
-    }
-
-    function updateSearchEvidence(evidence, stopIndex, candidate) {
-        const pathKey = searchEvidencePathKey(candidate);
-        let byPath = evidence.get(stopIndex);
-
-        if (!byPath) {
-            byPath = new Map();
-            evidence.set(stopIndex, byPath);
-        }
-
-        let bucket = byPath.get(pathKey) || [];
-
-        if (bucket.some((item) => itineraryDominates(item, candidate))) {
-            return;
-        }
-
-        bucket = bucket.filter((item) => !itineraryDominates(candidate, item));
-        bucket.push(candidate);
-        bucket.sort(compareItineraries);
-
-        if (bucket.length > MAX_EVIDENCE_PER_PATH) {
-            bucket = bucket.slice(0, MAX_EVIDENCE_PER_PATH);
-        }
-
-        byPath.set(pathKey, bucket);
-    }
-
-    function raptorSourcePathKey(source) {
-        if (!source.legs || source.legs.length === 0) {
-            return 'walk';
-        }
-
-        return source.legs
-            .map(
-                (leg) =>
-                    leg.routeKey +
-                    ':' +
-                    String(legStartStopIndex(leg)) +
-                    '-' +
-                    String(legEndStopIndex(leg)),
-            )
-            .join('>');
-    }
-
-    function raptorSourceDominates(a, b) {
-        const noSlower = a.elapsedMinutes <= b.elapsedMinutes + 1e-7;
-        const noMoreWalk = a.walkMeters <= b.walkMeters + 1.0;
-        const strictlyBetter =
-            a.elapsedMinutes < b.elapsedMinutes - 1e-7 || a.walkMeters < b.walkMeters - 1.0;
-
-        return noSlower && noMoreWalk && strictlyBetter;
-    }
-
-    function raptorSourceScore(source) {
-        return (
-            source.elapsedMinutes +
-            (source.walkMeters / WALK_SPEED_M_PER_MIN) * WALK_PREFERENCE_EXTRA
-        );
-    }
-
-    function addRaptorTransferSource(sourcesByStop, stopIndex, source) {
-        let byLastRoute = sourcesByStop.get(stopIndex);
-
-        if (!byLastRoute) {
-            byLastRoute = new Map();
-            sourcesByStop.set(stopIndex, byLastRoute);
-        }
-
-        const lastRouteKey = source.lastRouteKey || '';
-        let bucket = byLastRoute.get(lastRouteKey) || [];
-
-        if (bucket.some((item) => raptorSourceDominates(item, source))) {
-            return false;
-        }
-
-        bucket = bucket.filter((item) => !raptorSourceDominates(source, item));
-
-        const pathKey = raptorSourcePathKey(source);
-        const samePathIndex = bucket.findIndex((item) => raptorSourcePathKey(item) === pathKey);
-
-        if (samePathIndex >= 0) {
-            const current = bucket[samePathIndex];
-
-            if (raptorSourceScore(current) <= raptorSourceScore(source)) {
-                return false;
-            }
-
-            bucket.splice(samePathIndex, 1);
-        }
-
-        bucket.push(source);
-        bucket.sort((a, b) => raptorSourceScore(a) - raptorSourceScore(b));
-
-        if (bucket.length > MAX_RAPTOR_TRANSFER_LABELS_PER_ROUTE) {
-            bucket = bucket.slice(0, MAX_RAPTOR_TRANSFER_LABELS_PER_ROUTE);
-        }
-
-        byLastRoute.set(lastRouteKey, bucket);
-
-        const all = [];
-
-        for (const [routeKey, routeBucket] of byLastRoute.entries()) {
-            for (const item of routeBucket) {
-                all.push({ routeKey: routeKey, source: item });
-            }
-        }
-
-        if (all.length > MAX_RAPTOR_TRANSFER_LABELS_PER_STOP) {
-            all.sort((a, b) => raptorSourceScore(a.source) - raptorSourceScore(b.source));
-            const keep = new Set(
-                all.slice(0, MAX_RAPTOR_TRANSFER_LABELS_PER_STOP).map((item) => item.source),
-            );
-
-            for (const [routeKey, routeBucket] of byLastRoute.entries()) {
-                const filtered = routeBucket.filter((item) => keep.has(item));
-
-                if (filtered.length) {
-                    byLastRoute.set(routeKey, filtered);
-                } else {
-                    byLastRoute.delete(routeKey);
-                }
-            }
-        }
-
-        return true;
-    }
-
-    function flattenRaptorSources(byLastRoute) {
-        const result = [];
-
-        if (!byLastRoute) {
-            return result;
-        }
-
-        for (const bucket of byLastRoute.values()) {
-            result.push(...bucket);
-        }
-
-        return result;
-    }
-
-    function raptorOnboardNodeKey(state) {
-        return [state.routeKey, relationKey(state.direction), String(state.pos)].join('|');
-    }
-
-    function raptorOnboardPathKey(state) {
-        return [
-            ...state.legs.map((leg) => leg.routeKey),
-            state.routeKey,
-            String(legStartStopIndex(state.currentLeg)),
-        ].join('>');
-    }
-
-    function raptorOnboardDominates(a, b) {
-        const noSlower = a.elapsedMinutes <= b.elapsedMinutes + 1e-7;
-        const noMoreWalk = a.walkMeters <= b.walkMeters + 1.0;
-        const strictlyBetter =
-            a.elapsedMinutes < b.elapsedMinutes - 1e-7 || a.walkMeters < b.walkMeters - 1.0;
-
-        return noSlower && noMoreWalk && strictlyBetter;
-    }
-
-    function raptorOnboardScore(state) {
-        return (
-            state.elapsedMinutes + (state.walkMeters / WALK_SPEED_M_PER_MIN) * WALK_PREFERENCE_EXTRA
-        );
-    }
-
-    function addRaptorOnboardState(nodeLabels, queue, state) {
-        const nodeKey = raptorOnboardNodeKey(state);
-        let bucket = nodeLabels.get(nodeKey) || [];
-
-        if (bucket.some((item) => raptorOnboardDominates(item, state))) {
-            return false;
-        }
-
-        bucket = bucket.filter((item) => !raptorOnboardDominates(state, item));
-
-        const pathKey = raptorOnboardPathKey(state);
-        const samePathIndex = bucket.findIndex((item) => raptorOnboardPathKey(item) === pathKey);
-
-        if (samePathIndex >= 0) {
-            const current = bucket[samePathIndex];
-
-            if (raptorOnboardScore(current) <= raptorOnboardScore(state)) {
-                return false;
-            }
-
-            bucket.splice(samePathIndex, 1);
-        }
-
-        bucket.push(state);
-        bucket.sort((a, b) => raptorOnboardScore(a) - raptorOnboardScore(b));
-
-        if (bucket.length > MAX_RAPTOR_ONBOARD_LABELS) {
-            bucket = bucket.slice(0, MAX_RAPTOR_ONBOARD_LABELS);
-        }
-
-        if (!bucket.includes(state)) {
-            nodeLabels.set(nodeKey, bucket);
-            return false;
-        }
-
-        nodeLabels.set(nodeKey, bucket);
-        queue.push(state);
-        return true;
-    }
-
-    function* seedRaptorRoundSteps(boardSources, roundIndex) {
-        const nodeLabels = new Map();
-        const queue = [];
-
-        let seededStops = 0;
-        for (const [boardStopIndex, byLastRoute] of boardSources.entries()) {
-            if (++seededStops % 8 === 0) yield null;
-            const sources = flattenRaptorSources(byLastRoute);
-            const options = boardingOptionsAtStop(boardStopIndex);
-
-            for (const source of sources) {
-                for (const option of options) {
-                    if (source.lastRouteKey && source.lastRouteKey === option.routeKey) {
-                        continue;
-                    }
-
-                    const boardingTime =
-                        source.elapsedMinutes + boardingWaitForRoute(option.routeKey);
-                    if (boardingTime > maxTravelMinutes + 0.00001) continue;
-                    addRaptorOnboardState(nodeLabels, queue, {
-                        routeKey: option.routeKey,
-                        direction: option.direction,
-                        pos: option.boardPos,
-                        transfersUsed: roundIndex,
-                        elapsedMinutes: boardingTime,
-                        walkMeters: source.walkMeters,
-                        initialWalk: source.initialWalk,
-                        rideStops: source.rideStops,
-                        transitMeters: source.transitMeters,
-                        legs: source.legs,
-                        currentLeg: initialRideLeg(
-                            option.routeKey,
-                            option.direction,
-                            option.boardPos,
-                        ),
-                        transfers: source.transfers,
-                    });
-                }
-            }
-        }
-
-        return { nodeLabels: nodeLabels, queue: queue };
-    }
-
-    function* scanRaptorRoundSteps(boardSources, roundIndex, onEvidence = null, onRideEdge = null) {
-        const seeded = yield* seedRaptorRoundSteps(boardSources, roundIndex);
-        const nodeLabels = seeded.nodeLabels;
-        const queue = seeded.queue;
-        const evidence = new Map();
-        let head = 0;
-
-        while (head < queue.length) {
-            const state = queue[head++];
-            if (head % 128 === 0) yield null;
-            const nodeKey = raptorOnboardNodeKey(state);
-            const currentBucket = nodeLabels.get(nodeKey);
-
-            if (!currentBucket || !currentBucket.includes(state)) {
-                continue;
-            }
-            if (state.elapsedMinutes > maxTravelMinutes + 0.00001) continue;
-
-            const currentStopIndex = state.direction.stops[state.pos];
-
-            if (
-                onRideEdge &&
-                state.pos > 0 &&
-                state.currentLeg.rideStops > 0 &&
-                state.elapsedMinutes <= maxTravelMinutes + 1e-7
-            ) {
-                onRideEdge(state.routeKey, state.direction, state.pos, roundIndex);
-            }
-
-            if (state.currentLeg.rideStops > 0 && stopAllowsAlighting(state.direction, state.pos)) {
-                const candidate = itineraryFromRaptorState(state);
-                updateSearchEvidence(evidence, currentStopIndex, candidate);
-                if (onEvidence) onEvidence(currentStopIndex, candidate, roundIndex);
-            }
-
-            if (state.pos + 1 < state.direction.stops.length) {
-                const metrics = routeEdgeMetrics(state.routeKey, state.direction, state.pos);
-
-                if (!metrics) {
-                    continue;
-                }
-
-                const nextPos = state.pos + 1;
-                if (state.elapsedMinutes + metrics.minutes > maxTravelMinutes + 0.00001) continue;
-                addRaptorOnboardState(nodeLabels, queue, {
-                    ...state,
-                    pos: nextPos,
-                    elapsedMinutes: state.elapsedMinutes + metrics.minutes,
-                    rideStops: state.rideStops + 1,
-                    transitMeters: state.transitMeters + metrics.distance,
-                    currentLeg: extendRideLeg(state.currentLeg, state.direction, nextPos),
-                });
-                continue;
-            }
-
-            const route = routes[state.routeKey];
-            const continuations = routeDirectionContinuations(route);
-
-            for (const next of continuations.get(relationKey(state.direction)) || []) {
-                const nextDirection = next.direction;
-                if (!nextDirection.stops || nextDirection.stops.length === 0) {
-                    continue;
-                }
-
-                const gapMeters =
-                    stopDistanceMeters(currentStopIndex, nextDirection.stops[0]) *
-                    MODE_DISTANCE_FACTORS[route.mode || route.route];
-                const gapMinutes =
-                    gapMeters / routeSpeedMetersPerMin(state.routeKey) + next.terminalMinutes;
-                if (state.elapsedMinutes + gapMinutes > maxTravelMinutes + 0.00001) continue;
-                addRaptorOnboardState(nodeLabels, queue, {
-                    ...state,
-                    direction: nextDirection,
-                    pos: 0,
-                    elapsedMinutes: state.elapsedMinutes + gapMinutes,
-                    transitMeters: state.transitMeters + gapMeters,
-                    currentLeg: continueRideLeg(
-                        state.currentLeg,
-                        nextDirection,
-                        next.terminalMinutes,
-                    ),
-                });
-            }
-        }
-
-        return evidence;
-    }
-
-    function scanRaptorRound(boardSources, roundIndex) {
-        const iterator = scanRaptorRoundSteps(boardSources, roundIndex);
-        while (true) {
-            const next = iterator.next();
-            if (next.done) return next.value;
-        }
-    }
+    const { compareItineraries, itineraryDominates, itineraryTransferCount } =
+        createItineraryOrdering(prepareItineraryMetrics);
+    const {
+        scanRaptorRoundSteps,
+        buildRaptorTransferSourcesSteps,
+        createInitialRaptorSources,
+        candidateLegs,
+        candidateTransfers,
+        transferStats,
+        pruned: raptorPruned,
+    } = createRaptorEngine({
+        stops,
+        routes,
+        walkTransfers,
+        getMaxTravelMinutes: () => maxTravelMinutes,
+        getWalkRadius: () => walkRadius,
+        initialWalkMeters: (index) => pointToStopDistanceMeters(selectedPoint, index),
+        boardingOptionsAtStop,
+        boardingWaitForRoute,
+        stopAllowsAlighting,
+        routeEdgeMetrics,
+        routeDirectionContinuations,
+        stopDistanceMeters,
+        routeSpeedMetersPerMin,
+        isRouteEnabled,
+        prepareItineraryMetrics,
+        compareItineraries,
+        routeLegPathKey,
+        flattenEvidence,
+        WALK_SPEED_M_PER_MIN,
+        WALK_PREFERENCE_EXTRA,
+        MODE_DISTANCE_FACTORS,
+        MAX_EVIDENCE_PER_PATH,
+        MAX_RAPTOR_ONBOARD_LABELS,
+        MAX_RAPTOR_TRANSFER_LABELS_PER_ROUTE,
+        MAX_RAPTOR_TRANSFER_LABELS_PER_STOP,
+    });
 
     // scheduler.yield() is available in Chromium, but not in Safari.
     // Safari's setTimeout(0) fallback can be clamped to ~4 ms per yield, so use
@@ -6153,281 +3200,47 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         return new Promise((resolve) => setTimeout(resolve, 0));
     }
 
-    async function scanRaptorRoundAsync(boardSources, roundIndex, token, onEvidence, onRideEdge) {
-        const iterator = scanRaptorRoundSteps(boardSources, roundIndex, onEvidence, onRideEdge);
-        let start = performance.now();
-        while (true) {
-            if (token !== renderGeneration) return null;
-            const cpuStart = performance.now();
-            const next = iterator.next();
-            if (runProfile) {
-                runProfile.cpu.raptor = (runProfile.cpu.raptor || 0) + performance.now() - cpuStart;
-            }
-            if (next.done) return next.value;
-            if (performance.now() - start >= 7) {
-                await eventLoopYield();
-                start = performance.now();
-            }
-        }
-    }
-
-    function bestRaptorTransferCandidates(byPath) {
-        const byLastRoute = new Map();
-
-        for (const candidate of flattenEvidence(byPath)) {
-            const legs = candidateLegs(candidate);
-            const lastLeg = legs[legs.length - 1];
-
-            if (!lastLeg) {
-                continue;
-            }
-
-            const routeKey = lastLeg.routeKey;
-            let bucket = byLastRoute.get(routeKey) || [];
-
-            if (bucket.some((item) => itineraryDominates(item, candidate))) {
-                continue;
-            }
-
-            bucket = bucket.filter((item) => !itineraryDominates(candidate, item));
-            bucket.push(candidate);
-            bucket.sort(compareItineraries);
-
-            if (bucket.length > MAX_RAPTOR_TRANSFER_LABELS_PER_ROUTE) {
-                bucket = bucket.slice(0, MAX_RAPTOR_TRANSFER_LABELS_PER_ROUTE);
-            }
-
-            byLastRoute.set(routeKey, bucket);
-        }
-
-        const result = [];
-
-        for (const bucket of byLastRoute.values()) {
-            result.push(...bucket);
-        }
-
-        result.sort(compareItineraries);
-        return result.slice(0, MAX_RAPTOR_TRANSFER_LABELS_PER_STOP);
-    }
-
-    const transferStats = { arcsScanned: 0, cpuMs: 0, steps: 0 };
-
-    function* buildRaptorTransferSourcesSteps(evidence) {
-        const result = new Map();
-        // Check enabled routes once per round, not for every transfer edge.
-        const canBoard = new Uint8Array(stops.length);
-        for (let index = 0; index < stops.length; ++index) {
-            canBoard[index] = stops[index].routes.some(isRouteEnabled) ? 1 : 0;
-        }
-
-        let scanned = 0;
-        for (const [alightStopIndex, byPath] of evidence.entries()) {
-            if (++scanned % 16 === 0) yield null;
-            const candidates = bestRaptorTransferCandidates(byPath);
-
-            for (const candidate of candidates) {
-                prepareItineraryMetrics(candidate);
-                if (candidate.totalMinutes > maxTravelMinutes + 0.00001) continue;
-                const legs = candidateLegs(candidate);
-                const lastLeg = legs[legs.length - 1];
-                if (!lastLeg) continue;
-                const transfers = candidateTransfers(candidate);
-                const offsets = walkTransfers.offsets;
-                for (
-                    let edge = offsets[alightStopIndex];
-                    edge < offsets[alightStopIndex + 1];
-                    ++edge
-                ) {
-                    transferStats.arcsScanned++;
-                    const boardStopIndex = walkTransfers.to[edge];
-                    const transferWalk = walkTransfers.meters[edge];
-                    if (transferWalk > walkRadius + 0.00001) continue;
-                    if (!canBoard[boardStopIndex]) continue;
-                    if ((edge & 255) === 0) yield null;
-                    const arrival = candidate.totalMinutes + transferWalk / WALK_SPEED_M_PER_MIN;
-                    if (arrival > maxTravelMinutes + 0.00001) continue;
-                    const source = {
-                        elapsedMinutes: arrival,
-                        walkMeters: candidate.walkMeters + transferWalk,
-                        initialWalk: candidate.initialWalk,
-                        rideStops: candidate.rideStops,
-                        transitMeters: candidate.transitMeters,
-                        legs: legs,
-                        transfers: transfers.concat([
-                            {
-                                alightStopIndex: alightStopIndex,
-                                boardStopIndex: boardStopIndex,
-                                walkMeters: transferWalk,
-                            },
-                        ]),
-                        lastRouteKey: lastLeg.routeKey,
-                    };
-                    addRaptorTransferSource(result, boardStopIndex, source);
-                }
-            }
-        }
-
-        return result;
-    }
-
-    function buildRaptorTransferSources(evidence) {
-        const iterator = buildRaptorTransferSourcesSteps(evidence);
-        while (true) {
-            const next = iterator.next();
-            if (next.done) return next.value;
-        }
-    }
-
-    async function buildRaptorTransferSourcesAsync(evidence, token) {
-        const iterator = buildRaptorTransferSourcesSteps(evidence);
-        let started = performance.now();
-        while (true) {
-            if (token !== renderGeneration) return null;
-            const stepStart = performance.now();
-            const next = iterator.next();
-            transferStats.cpuMs += performance.now() - stepStart;
-            transferStats.steps++;
-            if (next.done) return next.value;
-            if (performance.now() - started >= 7) {
-                await eventLoopYield();
-                started = performance.now();
-            }
-        }
-    }
-
-    function createInitialRaptorSources(nearbyStops) {
-        const result = new Map();
-
-        for (const boardStopIndex of nearbyStops) {
-            const initialWalk = pointToStopDistanceMeters(selectedPoint, boardStopIndex);
-
-            const arrival = initialWalk / WALK_SPEED_M_PER_MIN;
-            if (arrival > maxTravelMinutes + 0.00001) continue;
-            addRaptorTransferSource(result, boardStopIndex, {
-                elapsedMinutes: arrival,
-                walkMeters: initialWalk,
-                initialWalk: initialWalk,
-                rideStops: 0,
-                transitMeters: 0,
-                legs: [],
-                transfers: [],
-                lastRouteKey: null,
-            });
-        }
-
-        return result;
-    }
-
-    function createReachabilitySearch() {
-        const nearbyStops = findNearbyStops(selectedPoint.lat, selectedPoint.lon);
-
-        return {
-            nearbyStops: nearbyStops,
-            evidence: [new Map(), new Map(), new Map()],
-            boardSources: createInitialRaptorSources(nearbyStops),
-            builtRounds: 0,
-        };
-    }
+    const reachability = createReachabilitySearch({
+        cache: reachabilitySearchCache,
+        limit: REACHABILITY_CACHE_LIMIT,
+        rounds: RAPTOR_ROUNDS,
+        initialSources: createInitialRaptorSources,
+        scanRound: scanRaptorRoundSteps,
+        transferSources: buildRaptorTransferSourcesSteps,
+        flattenEvidence,
+    });
+    const nearbyForSelection = () => findNearbyStops(selectedPoint.lat, selectedPoint.lon);
 
     function ensureReachabilitySearch() {
-        const cacheKey = reachabilitySearchKey();
-        let context = cacheGetRecent(reachabilitySearchCache, cacheKey);
-
-        if (!context) {
-            context = createReachabilitySearch();
-            cacheSetBounded(reachabilitySearchCache, cacheKey, context, REACHABILITY_CACHE_LIMIT);
-        }
-
-        const requiredRounds = Math.min(RAPTOR_ROUNDS, maxTransfers + 1);
-
-        while (context.builtRounds < requiredRounds) {
-            const round = context.builtRounds;
-
-            if (round > 0 && context.boardSources === null) {
-                context.boardSources = buildRaptorTransferSources(context.evidence[round - 1]);
-            }
-            if (!context.boardSources || context.boardSources.size === 0) {
-                context.builtRounds = RAPTOR_ROUNDS;
-                break;
-            }
-
-            const evidence = scanRaptorRound(context.boardSources, round);
-            context.evidence[round] = evidence;
-            context.boardSources = null;
-            context.builtRounds = round + 1;
-        }
-
-        return context;
+        return reachability.sync(reachabilitySearchKey(), maxTransfers + 1, nearbyForSelection);
     }
 
     async function ensureReachabilitySearchAsync(token, onEvidence, onRideEdge, onRoundDone) {
-        const cacheKey = reachabilitySearchKey();
-        let context = cacheGetRecent(reachabilitySearchCache, cacheKey);
-        if (!context) {
-            profilePhaseStart('Walking from start point');
-            if (!(await warmWalkingPoint(selectedPoint, token)) || token !== renderGeneration)
-                return false;
-            profilePhaseEnd('Walking from start point');
-            context = createReachabilitySearch();
-            cacheSetBounded(reachabilitySearchCache, cacheKey, context, REACHABILITY_CACHE_LIMIT);
-            console.info('[map] Reachability cache MISS');
-        } else {
-            console.info('[map] Reachability cache HIT; rounds:', context.builtRounds);
-        }
-        const requiredRounds = Math.min(RAPTOR_ROUNDS, maxTransfers + 1);
-        if (onEvidence) {
-            let replayStarted = performance.now();
-            for (let round = 0; round < Math.min(context.builtRounds, requiredRounds); ++round) {
-                for (const [stopIndex, byPath] of context.evidence[round]) {
-                    for (const candidate of flattenEvidence(byPath)) {
-                        if (token !== renderGeneration) return false;
-                        onEvidence(stopIndex, candidate, round, true);
-                    }
-                    if (performance.now() - replayStarted >= 4) {
-                        await eventLoopYield();
-                        replayStarted = performance.now();
-                    }
-                }
-                if (token !== renderGeneration) return false;
-                if (onRoundDone) onRoundDone(round);
-            }
-        }
-        while (context.builtRounds < requiredRounds) {
-            if (token !== renderGeneration) return false;
-            const round = context.builtRounds;
-            if (round > 0 && context.boardSources === null) {
-                const transferName = 'Walking transfers after round ' + (round - 1);
-                profilePhaseStart(transferName);
-                const nextSources = await buildRaptorTransferSourcesAsync(
-                    context.evidence[round - 1],
-                    token,
-                );
-                if (token !== renderGeneration || nextSources === null) return false;
-                context.boardSources = nextSources;
-                profilePhaseEnd(transferName, 'boarding stops: ' + nextSources.size);
-            }
-            if (!context.boardSources || !context.boardSources.size) {
-                context.builtRounds = RAPTOR_ROUNDS;
-                break;
-            }
-            const roundName = 'RAPTOR round ' + round;
-            profilePhaseStart(roundName);
-            const evidence = await scanRaptorRoundAsync(
-                context.boardSources,
-                round,
-                token,
-                onEvidence,
-                onRideEdge,
-            );
-            if (token !== renderGeneration || evidence === null) return false;
-            profilePhaseEnd(roundName, 'evidence stops: ' + evidence.size);
-            // The completed evidence is durable; next-round sources are lazy.
-            context.evidence[round] = evidence;
-            context.boardSources = null;
-            context.builtRounds = round + 1;
-            if (onRoundDone) onRoundDone(round);
-        }
-        return token === renderGeneration;
+        const result = await reachability.run(reachabilitySearchKey(), maxTransfers + 1, {
+            isCurrent: () => token === renderGeneration,
+            yieldTask: eventLoopYield,
+            getNearbyStops: nearbyForSelection,
+            async warm() {
+                profilePhaseStart('Walking from start point');
+                if (!(await warmWalkingPoint(selectedPoint, token)) || token !== renderGeneration)
+                    return false;
+                profilePhaseEnd('Walking from start point');
+                return true;
+            },
+            onEvidence,
+            onRideEdge,
+            onRoundDone,
+            onStart: profilePhaseStart,
+            onEnd: profilePhaseEnd,
+            onRideStep(elapsed) {
+                if (runProfile) runProfile.cpu.raptor = (runProfile.cpu.raptor || 0) + elapsed;
+            },
+            onTransferStep(elapsed) {
+                transferStats.cpuMs += elapsed;
+                transferStats.steps++;
+            },
+        });
+        return result !== null && token === renderGeneration;
     }
 
     function filterEvidenceByTravelLimit(evidence) {
@@ -6787,153 +3600,54 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         }
     }
 
-    async function renderSelection(
-        progressive = false,
-        token = renderGeneration,
-        preserveWave = false,
-    ) {
-        if (!preserveWave) clearResult();
+    async function renderSelection(token) {
         updateControls();
-
-        if (!selectedPoint) {
-            return;
-        }
-
+        if (!selectedPoint) return;
         analysisSummary.hidden = false;
         tripPanel.hidden = true;
-
-        if (!preserveWave) {
-            drawOrigin(selectedPoint.lat, selectedPoint.lon, !progressive);
-        }
 
         if (selectedRouteFocus) {
             await ensureRouteGeometry();
             if (token !== renderGeneration) return;
         }
-        const skipGeometry = progressive && preserveWave && !selectedRouteFocus;
-        const analysis = await analyzeSelectionAsync(token, skipGeometry);
+        const analysis = await analyzeSelectionAsync(token, !selectedRouteFocus);
         if (!analysis || token !== renderGeneration) return;
         const focusStops = focusedRouteStops(analysis);
         const hasFocus = !!selectedRouteFocus && !!focusStops;
         if (hasFocus) clearProgressiveRoutes();
-
-        if (maxTransfers >= 2) {
-            let paintedtwoTransferRoutes = 0;
-            for (const routeKey of progressive && preserveWave && !hasFocus
-                ? []
-                : analysis.twoTransferRoutes) {
-                if (++paintedtwoTransferRoutes % 4 === 0) {
-                    await eventLoopYield();
-                    if (token !== renderGeneration) return;
-                }
-                if (hasFocus && !isFocusedRoute(routeKey, 2)) {
-                    continue;
-                }
-
-                drawRoute(routeKey, 2, analysis.twoTransferRouteSegments.get(routeKey));
-            }
-
-            if (!hasFocus) {
-                let placedtwoTransferOnlyStops = performance.now();
-                for (const stopIndex of analysis.twoTransferOnlyStops) {
-                    if (performance.now() - placedtwoTransferOnlyStops >= 3) {
+        const tiers = [
+            [analysis.directRoutes, analysis.directRouteSegments, analysis.directStops],
+            [analysis.transferRoutes, analysis.transferRouteSegments, analysis.transferOnlyStops],
+            [
+                analysis.twoTransferRoutes,
+                analysis.twoTransferRouteSegments,
+                analysis.twoTransferOnlyStops,
+            ],
+        ];
+        for (let tier = maxTransfers; tier >= 0; --tier) {
+            const [routeKeys, segments, stopIndexes] = tiers[tier];
+            if (hasFocus) {
+                let painted = 0;
+                for (const routeKey of routeKeys) {
+                    if (++painted % 4 === 0) {
                         await eventLoopYield();
                         if (token !== renderGeneration) return;
-                        placedtwoTransferOnlyStops = performance.now();
                     }
-                    if (!preserveWave) {
-                        drawCoverage(
-                            stops[stopIndex],
-                            2,
-                            analysis.twoTransferArrivalMinutes.get(stopIndex),
-                        );
-                    }
-                    if (progressive && preserveWave) {
-                        queueProgressiveStop(stopIndex, 2, token);
-                    } else {
-                        drawStop(stopIndex, 2);
+                    if (isFocusedRoute(routeKey, tier)) {
+                        drawRoute(routeKey, tier, segments.get(routeKey));
                     }
                 }
-            }
-        }
-
-        if (maxTransfers >= 1) {
-            let paintedtransferRoutes = 0;
-            for (const routeKey of progressive && preserveWave && !hasFocus
-                ? []
-                : analysis.transferRoutes) {
-                if (++paintedtransferRoutes % 4 === 0) {
-                    await eventLoopYield();
-                    if (token !== renderGeneration) return;
-                }
-                if (hasFocus && !isFocusedRoute(routeKey, 1)) {
-                    continue;
-                }
-
-                drawRoute(routeKey, 1, analysis.transferRouteSegments.get(routeKey));
-            }
-
-            if (!hasFocus) {
-                let placedtransferOnlyStops = performance.now();
-                for (const stopIndex of analysis.transferOnlyStops) {
-                    if (performance.now() - placedtransferOnlyStops >= 3) {
+            } else {
+                let placed = performance.now();
+                for (const stopIndex of stopIndexes) {
+                    if (performance.now() - placed >= 3) {
                         await eventLoopYield();
                         if (token !== renderGeneration) return;
-                        placedtransferOnlyStops = performance.now();
+                        placed = performance.now();
                     }
-                    if (!preserveWave) {
-                        drawCoverage(
-                            stops[stopIndex],
-                            1,
-                            analysis.transferArrivalMinutes.get(stopIndex),
-                        );
-                    }
-                    if (progressive && preserveWave) {
-                        queueProgressiveStop(stopIndex, 1, token);
-                    } else {
-                        drawStop(stopIndex, 1);
-                    }
+                    queueProgressiveStop(stopIndex, tier, token);
                 }
             }
-        }
-
-        let painteddirectRoutes = 0;
-        for (const routeKey of progressive && preserveWave && !hasFocus
-            ? []
-            : analysis.directRoutes) {
-            if (++painteddirectRoutes % 4 === 0) {
-                await eventLoopYield();
-                if (token !== renderGeneration) return;
-            }
-            if (hasFocus && !isFocusedRoute(routeKey, 0)) {
-                continue;
-            }
-
-            drawRoute(routeKey, 0, analysis.directRouteSegments.get(routeKey));
-        }
-
-        if (!hasFocus) {
-            let placeddirectStops = performance.now();
-            for (const stopIndex of analysis.directStops) {
-                if (performance.now() - placeddirectStops >= 3) {
-                    await eventLoopYield();
-                    if (token !== renderGeneration) return;
-                    placeddirectStops = performance.now();
-                }
-                if (!preserveWave) {
-                    drawCoverage(stops[stopIndex], 0, analysis.directArrivalMinutes.get(stopIndex));
-                }
-                if (progressive && preserveWave) {
-                    queueProgressiveStop(stopIndex, 0, token);
-                } else {
-                    drawStop(stopIndex, 0);
-                }
-            }
-        }
-
-        if (!hasFocus) {
-            if (progressive && !preserveWave) startProgressiveCoverage(token);
-            else if (!progressive) flushCoverage();
         }
 
         document.getElementById('nearby-count').textContent = analysis.nearbyStops.length;
@@ -6973,8 +3687,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
             !basePresentationKey ||
             basePresentationKey !== selectionKey() ||
             targetPoint ||
-            !coverageState ||
-            !runProfile?.finished ||
+            !coverageRenderer.hasResult() ||
             !reachabilitySearchCache.has(reachabilitySearchKey())
         ) {
             scheduleRender();
@@ -7061,7 +3774,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                     return;
                 }
                 // Show the origin first; build the wave indexes without blocking the UI.
-                drawOrigin(selectedPoint.lat, selectedPoint.lon, false);
+                drawOrigin(selectedPoint.lat, selectedPoint.lon);
                 analysisSummary.hidden = false;
                 tripPanel.hidden = true;
                 const started = performance.now();
@@ -7099,7 +3812,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                     showLocationStatus(null);
                 }
                 profilePhaseStart('Start coverage wave');
-                const wave = startProgressiveCoverage(token, true);
+                const wave = startProgressiveCoverage(token, anchor);
                 if (runProfile) runProfile.wave = wave;
                 wave.begin();
                 positionRouteCanvases();
@@ -7108,7 +3821,11 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                     if (token !== renderGeneration) return;
                     if (runProfile) runProfile.evidenceEvents++;
                     if (candidate.totalMinutes <= maxTravelMinutes + 0.0001) {
-                        wave.addSource(tier, stopIndex, candidate.totalMinutes);
+                        wave.addSource(
+                            tier,
+                            stops[stopIndex].walk_node,
+                            coverageRadiusForArrival(candidate.totalMinutes),
+                        );
                         queueProgressiveStop(stopIndex, tier, token);
                         if (cached) queueProgressiveCandidateLeg(candidate, tier, token);
                     }
@@ -7134,23 +3851,26 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                 profilePhaseEnd('Close walking wave sources');
                 const searchMs = performance.now() - started;
                 profilePhaseStart('Final result analysis and DOM');
-                await renderSelection(true, token, true);
+                await renderSelection(token);
                 if (token !== renderGeneration) return;
                 profilePhaseEnd('Final result analysis and DOM');
-                console.info('Reachability search complete (painting may continue):', {
-                    search: Math.round(searchMs),
-                    finalize: Math.round(performance.now() - started - searchMs),
-                    stopCount: displayedStopIndexes.size,
-                    transitEdges: routeQueueCounts(),
-                    firstTransitPaint:
-                        routeFirstPaintMs === null ? null : Math.round(routeFirstPaintMs - started),
-                    transferArcs: transferStats.arcsScanned - transferBefore.arcsScanned,
-                    transferCpuMs: Math.round(transferStats.cpuMs - transferBefore.cpuMs),
-                    walkingQueries: walkingStats.queries - walkBefore.queries,
-                    walkingCpuMs: Math.round(walkingStats.cpuMs - walkBefore.cpuMs),
-                    walkingYields: walkingStats.yields - walkBefore.yields,
-                    walkingYieldMs: Math.round(walkingStats.yieldMs - walkBefore.yieldMs),
-                });
+                if (verboseProfile)
+                    console.info('Reachability search complete (painting may continue):', {
+                        search: Math.round(searchMs),
+                        finalize: Math.round(performance.now() - started - searchMs),
+                        stopCount: displayedStopIndexes.size,
+                        transitEdges: routeQueueCounts(),
+                        firstTransitPaint:
+                            routeFirstPaintMs === null
+                                ? null
+                                : Math.round(routeFirstPaintMs - started),
+                        transferArcs: transferStats.arcsScanned - transferBefore.arcsScanned,
+                        transferCpuMs: Math.round(transferStats.cpuMs - transferBefore.cpuMs),
+                        walkingQueries: walkingStats.queries - walkBefore.queries,
+                        walkingCpuMs: Math.round(walkingStats.cpuMs - walkBefore.cpuMs),
+                        walkingYields: walkingStats.yields - walkBefore.yields,
+                        walkingYieldMs: Math.round(walkingStats.yieldMs - walkBefore.yieldMs),
+                    });
                 const p = runProfile;
                 if (p && p.token === token) {
                     p.resultsReadyMs = profileElapsed(p);
@@ -7160,9 +3880,13 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
                     p.cpu.walkingYieldsMs = walkingStats.yieldMs - walkBefore.yieldMs;
                     p.cpu.transferCompute = transferStats.cpuMs - transferBefore.cpuMs;
                     p.frames.transferArcs = transferStats.arcsScanned - transferBefore.arcsScanned;
-                    console.info('[map] ROUTING COMPLETE; waiting for Canvas', profileSnapshot(p));
+                    if (verboseProfile)
+                        console.info(
+                            '[map] ROUTING COMPLETE; waiting for Canvas',
+                            profileSnapshot(p),
+                        );
                     profileUpdateStatus(p);
-                    profileFinish(p);
+                    finishRenderWhenIdle(p);
                 }
             } catch (error) {
                 console.error('[map] RUN FAILED', error);
@@ -7223,18 +3947,18 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         redrawStopCanvas();
         scheduleRouteViewportRedraw();
     });
-    map.on('zoomstart', onCoverageZoomStart);
-    map.on('zoomend', onCoverageZoomEnd);
-    map.getContainer().addEventListener('wheel', onCoverageWheel, { passive: true });
+    map.on('zoomstart', coverageRenderer.onZoomStart);
+    map.on('zoomend', coverageRenderer.onZoomEnd);
+    map.getContainer().addEventListener('wheel', coverageRenderer.onWheel, { passive: true });
 
     // Pan and resize reuse cached geometry; zoom never shows stale pixels.
-    map.on('moveend', requestCoverageViewportRedraw);
-    map.on('resize', requestCoverageViewportRedraw);
+    map.on('moveend', coverageRenderer.redraw);
+    map.on('resize', coverageRenderer.redraw);
 
     circleOpacityInput.addEventListener('input', () => {
         circleOpacity = Number(circleOpacityInput.value) / 100.0;
         circleOpacityValue.textContent = Math.round(circleOpacity * 100) + '%';
-        coverageCanvas.style.opacity = String(circleOpacity);
+        coverageRenderer.setOpacity();
         queueShareUrl();
     });
 
@@ -7268,7 +3992,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
         itineraryCache.clear();
         setTargetPickMode(false);
         clearResult();
-        coverageBufferPool = null;
+        coverageEngine.release();
         analysisSummary.hidden = true;
         tripPanel.hidden = true;
         tripAlternatives.replaceChildren();
@@ -7490,7 +4214,7 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     document.addEventListener('transport-theme-change', () => {
         redrawProgressiveRoutes();
         redrawStopCanvas();
-        requestCoverageViewportRedraw();
+        coverageRenderer.redraw();
         routeOutlineLayers.eachLayer((layer) => layer.setStyle({ color: routeOutlineColor() }));
         tripOutlineLayer.eachLayer((layer) => layer.setStyle({ color: routeOutlineColor() }));
         for (const group of [
@@ -7523,6 +4247,17 @@ function createLocationRequest({ geolocation, secure, status, onLocation }) {
     if (initialShare.origin) {
         selectedPoint = { ...initialShare.origin, accuracy: null };
         targetPoint = initialShare.target;
+        if (targetPoint && initialShare.targetStop !== null) {
+            const index = stops.findIndex((stop) => stop.id === initialShare.targetStop);
+            if (index >= 0) {
+                targetPoint = {
+                    lat: stops[index].lat,
+                    lon: stops[index].lon,
+                    stopIndex: index,
+                    stopId: stops[index].id,
+                };
+            }
+        }
         tripAlternativeIndex = targetPoint ? initialShare.alternative : 0;
         if (
             !targetPoint &&

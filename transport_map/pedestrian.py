@@ -1,7 +1,5 @@
 """Pedestrian for the Moscow transport map."""
 
-import gzip
-import json
 import time
 from array import array
 from collections import Counter, defaultdict
@@ -9,11 +7,13 @@ from pathlib import Path
 
 from .common import (
     PEDESTRIAN_CACHE_NAME,
-    PEDESTRIAN_TEST_CACHE_NAME,
     cache_implementation,
     osmium,
+    read_graph_cache,
     stop_fingerprint,
+    write_graph_cache,
 )
+from .publication import sha256_file
 from .station_access import (
     add_station_access_links,
     add_station_facility_fallback,
@@ -23,21 +23,19 @@ from .station_access import (
 )
 from .station_osm import StationEntranceCollector
 from .walking import (
-    MOSKVORECHYE_PRIVATE_WAYS,
     WalkNodeCollector,
     WalkWayCollector,
     choose_boarding_platforms,
     exterior_component_edges,
     inferred_platform_point_stops,
+    is_surface_level,
     link_platform_surfaces,
     match_linear_and_point_platforms,
     match_nearby_platform_polygons,
 )
 
 
-def build_pedestrian_graph(
-    source_path, stops, origin, limit_m, allow_private_station_ways=False
-):
+def build_pedestrian_graph(source_path, stops, origin, limit_m):
     if osmium is None:
         raise RuntimeError("Install osmium for walking graph: pip install osmium")
     if not stops:
@@ -56,7 +54,6 @@ def build_pedestrian_graph(
     ways = WalkWayCollector(
         points.nodes,
         points.blocked,
-        allow_private_station_ways,
         station_way_ids={
             int(stop["id"][1:]) for stop in stops if stop["id"].startswith("w")
         },
@@ -68,6 +65,7 @@ def build_pedestrian_graph(
         ways.station_way_names,
         ways.station_way_centers,
         ways.platform_way_ids,
+        facility_way_nodes=ways.station_facility_way_nodes,
     )
     platform_link_audit = link_platform_surfaces(
         ways.graph_nodes,
@@ -75,6 +73,7 @@ def build_pedestrian_graph(
         ways.platform_polygons,
         ways.walk_stubs,
         ways.station_way_nodes,
+        obstacles=ways.inferred_link_obstacles,
     )
     entrances._way_platform_names = ways.station_way_names
     platform_match_audit = match_nearby_platform_polygons(
@@ -91,17 +90,20 @@ def build_pedestrian_graph(
         },
         ways.graph_nodes,
     )
+    entrances.platform_objects.update("w" + str(i) for i in ways.platform_way_ids)
     boarding_select_audit = choose_boarding_platforms(
         entrances, stops, ways.station_way_nodes, ways.graph_nodes
     )
     facility_match_audit = match_station_facility_anchors(entrances, stops)
+    non_surface_stop_ids = {
+        stop["id"]
+        for stop in stops
+        if stop["id"].startswith("n")
+        and not is_surface_level(
+            *points.node_levels.get(int(stop["id"][1:]), (None, None))
+        )
+    } | ways.non_surface_station_way_ids
     del points
-    if allow_private_station_ways:
-        found = sorted(ways.accepted_private_way_ids)
-        absent = sorted(MOSKVORECHYE_PRIVATE_WAYS - set(found))
-        print("[station] permitted private OSM ways with graph edges:", found)
-        if absent:
-            print("[station] WARNING: missing or unusable test ways:", absent)
     print(f"pedestrian walkable ways: {ways.ways_count}")
     print(f"pedestrian walking segments: {len(ways.edges)}")
     (
@@ -134,6 +136,7 @@ def build_pedestrian_graph(
             "x": entry[0],
             "y": entry[1],
             "snap_limit": 35.0,
+            "surface_snap": entrances.entrance_surface.get(entrance_id, True),
             "modes": [],
         }
         for entrance_id, entry in entrances.entrances.items()
@@ -166,7 +169,6 @@ def build_pedestrian_graph(
         ways.graph_nodes,
         ways.edges,
         all_stops,
-        preferred_edges=(ways.preferred_edges if allow_private_station_ways else None),
         osm_node_index=ways.graph_index,
         osm_way_index=ways.station_way_nodes,
         street_edges=exterior_edges,
@@ -176,13 +178,16 @@ def build_pedestrian_graph(
         exterior_roots=exterior_roots,
         trusted_exterior_roots=trusted_roots,
         preferred_exterior_edges=preferred_exterior,
-        railway_segments=ways.surface_railway_segments,
+        obstacles=ways.inferred_link_obstacles,
+        surface_edges=ways.surface_edges,
+        non_surface_stop_ids=non_surface_stop_ids,
     )
     del exterior_edges, preferred_exterior
     snapped_platform_nodes = defaultdict(list)
     for point in platform_stops:
         if point.get("walk_node", -1) >= 0:
             snapped_platform_nodes[point["platform_key"]].append(point["walk_node"])
+    direct_access = directed_street_reachability(graph, street_anchors)
     add_station_access_links(
         graph,
         stops,
@@ -193,9 +198,10 @@ def build_pedestrian_graph(
         osm_way_index=ways.station_way_nodes,
         exterior_parents=exterior_parents,
         exterior_roots=exterior_roots,
+        direct_access=direct_access,
     )
     facility_link_audit = add_station_facility_fallback(
-        graph, stops, entrances, facility_stops
+        graph, stops, entrances, facility_stops, direct_access=direct_access
     )
     graph["interchange_hints"] = station_interchange_hints(entrances, stops)
     graph["rail_access_quality"] = rail_access_quality_report(
@@ -204,6 +210,27 @@ def build_pedestrian_graph(
     graph["rail_directed_access"] = rail_directed_access_report(
         graph, stops, street_anchors
     )
+    entrance_nodes = {item["entrance_id"]: item["walk_node"] for item in entrance_stops}
+    facility_nodes = {item["facility_id"]: item["walk_node"] for item in facility_stops}
+    for issue in graph["rail_directed_access"]["issues"]:
+        stop_id = issue["id"]
+        issue["platform_selection"] = entrances.platform_selection.get(stop_id, "none")
+        issue["platform_candidates"] = (
+            entrances.platform_candidates_before_selection.get(stop_id, {})
+        )
+        issue["selected_platforms"] = dict(entrances.platform_access.get(stop_id, {}))
+        issue["entrance_candidates"] = [
+            {
+                "id": ident,
+                "direction": value[2],
+                "walk_node": entrance_nodes.get(ident, -1),
+            }
+            for ident, value in sorted(entrances.access.get(stop_id, {}).items())
+        ]
+        issue["facility_candidates"] = [
+            {"id": ident, "walk_node": facility_nodes.get(ident, -1)}
+            for ident in sorted(entrances.facility_access.get(stop_id, {}))
+        ]
     graph["platform_link_audit"] = {
         **platform_link_audit,
         **platform_match_audit,
@@ -216,6 +243,12 @@ def build_pedestrian_graph(
             point.get("walk_node", -1) >= 0 for point in platform_stops
         ),
     }
+    graph["stop_attachment_issues"] = {
+        stop["id"]: graph["attachment_issues"].get(stop["id"], "no_usable_attachment")
+        for stop in stops
+        if stop.get("walk_node", -1) < 0
+    }
+    del graph["attachment_issues"]
     if not graph["edges"]:
         raise RuntimeError("No walking edges extracted from the source PBF")
     print(f"pedestrian graph nodes: {len(graph['nodes'])}")
@@ -291,7 +324,7 @@ def rail_access_quality_report(graph, stops, mapped_street_roots, major_street_r
     }
 
 
-def rail_directed_access_report(graph, stops, street_anchors):
+def directed_street_reachability(graph, street_anchors):
     """Find paths from/to mapped outdoor endpoints on the actual directed graph.
 
     Paths may use existing estimated connectors; this is a topology audit,
@@ -300,6 +333,8 @@ def rail_directed_access_report(graph, stops, street_anchors):
     count = len(graph["nodes"])
     if len(street_anchors) > count:
         raise ValueError("Invalid street anchor count")
+
+    terminals = set(graph.get("terminal_nodes", ()))
 
     def visit(reverse):
         degree = array("I", [0]) * count
@@ -333,6 +368,8 @@ def rail_directed_access_report(graph, stops, street_anchors):
                 seen[i] = 1
                 queue.append(i)
         for node in queue:
+            if node in terminals:
+                continue
             for pos in range(offsets[node], offsets[node + 1]):
                 other = to[pos]
                 if not seen[other]:
@@ -340,8 +377,12 @@ def rail_directed_access_report(graph, stops, street_anchors):
                     queue.append(other)
         return seen
 
-    from_street = visit(False)
-    to_street = visit(True)
+    return visit(False), visit(True)
+
+
+def rail_directed_access_report(graph, stops, street_anchors):
+    count = len(graph["nodes"])
+    from_street, to_street = directed_street_reachability(graph, street_anchors)
     counts = Counter()
     issues = []
     stations = []
@@ -381,7 +422,7 @@ def rail_directed_access_report(graph, stops, street_anchors):
             issues.append(item)
     print("[rail-quality] directed outdoor access:", dict(counts), flush=True)
     return {
-        "metric": "directed_graph_paths_including_existing_estimated_links",
+        "metric": "directed_paths_with_terminal_station_access",
         "street_anchor_count": sum(street_anchors),
         "counts": dict(counts),
         "issues": issues,
@@ -389,68 +430,52 @@ def rail_directed_access_report(graph, stops, street_anchors):
     }
 
 
-def load_or_build_pedestrian(
-    cache_dir, source, index, limit_m, rebuild=False, allow_private_station_ways=False
-):
-    filename = (
-        PEDESTRIAN_TEST_CACHE_NAME
-        if allow_private_station_ways
-        else PEDESTRIAN_CACHE_NAME
-    )
-    path = cache_dir / filename
-    private_ways = (
-        sorted(MOSKVORECHYE_PRIVATE_WAYS) if allow_private_station_ways else []
-    )
+def load_or_build_pedestrian(cache_dir, source, index, limit_m, rebuild=False):
+    path = cache_dir / PEDESTRIAN_CACHE_NAME
     implementation = cache_implementation()
     fingerprint = stop_fingerprint(index["stops"])
-    source_path = Path(source)
-    source_stat = source_path.stat() if source_path.is_file() else None
-    source_key = (
-        [source_stat.st_size, source_stat.st_mtime_ns]
-        if source_stat is not None
-        else None
-    )
+    metadata = {
+        "implementation": implementation,
+        "stop_fingerprint": fingerprint,
+        "origin": index["origin"],
+        "walk_limit_m": limit_m,
+        "source_sha256": sha256_file(Path(source)),
+    }
     if path.is_file() and not rebuild:
-        with gzip.open(path, "rt", encoding="ascii") as stream:
-            cached = json.load(stream)
-        if (
-            cached.get("stop_fingerprint") == fingerprint
-            and cached.get("allowed_private_ways") == private_ways
-            and cached.get("implementation") == implementation
-            and cached.get("walk_limit_m") == limit_m
-            and cached.get("source_key") == source_key
-        ):
-            print(f"Using cached: {path}")
-            graph = cached["walking"]
-            kinds = cached.get("stop_access_kinds") or []
-            for i, (stop, node) in enumerate(zip(index["stops"], cached["stop_nodes"])):
-                stop["walk_node"] = node
-                if i < len(kinds) and kinds[i]:
-                    stop["station_access_kind"] = kinds[i]
-            return graph
-        print("Pedestrian cache differs from transport stops; rebuilding...")
+        cached = read_graph_cache(path, metadata)
+        if isinstance(cached, dict):
+            graph = cached.get("walking")
+            nodes = cached.get("stop_nodes", [])
+            kinds = cached.get("stop_access_kinds", [])
+            if (
+                isinstance(graph, dict)
+                and graph.get("nodes")
+                and graph.get("edges")
+                and len(nodes) == len(kinds) == len(index["stops"])
+                and all(
+                    isinstance(n, int) and -1 <= n < len(graph["nodes"]) for n in nodes
+                )
+            ):
+                print(f"Using cached: {path}")
+                for stop, node, kind in zip(index["stops"], nodes, kinds):
+                    stop["walk_node"] = node
+                    if kind:
+                        stop["station_access_kind"] = kind
+                return graph
+        print("Pedestrian cache invalid or changed; rebuilding...")
     graph = build_pedestrian_graph(
         source,
         index["stops"],
         index["origin"],
         limit_m,
-        allow_private_station_ways=allow_private_station_ways,
     )
-    content = {
-        "implementation": implementation,
-        "stop_fingerprint": fingerprint,
-        "walk_limit_m": limit_m,
-        "source_key": source_key,
-        "allowed_private_ways": private_ways,
+    payload = {
         "stop_nodes": [stop["walk_node"] for stop in index["stops"]],
         "stop_access_kinds": [
             stop.get("station_access_kind") for stop in index["stops"]
         ],
         "walking": graph,
     }
-    tmp = path.with_suffix(".tmp.gz")
-    with gzip.open(tmp, "wt", encoding="ascii", compresslevel=6) as stream:
-        json.dump(content, stream, ensure_ascii=True, separators=(",", ":"))
-    tmp.replace(path)
+    write_graph_cache(path, metadata, payload)
     print(f"Saved pedestrian cache: {path}")
     return graph

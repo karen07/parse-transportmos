@@ -1,9 +1,11 @@
 """Osm sources for the Moscow transport map."""
 
+import hashlib
 import json
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from .common import (
     MERGED_MANIFEST_NAME,
@@ -13,6 +15,7 @@ from .common import (
     TRANSPORT_CACHE_NAME,
     osmium,
 )
+from .publication import sha256_file
 from .transport import TransportMasterDiscovery, TransportSelectionHandler
 
 
@@ -121,7 +124,7 @@ def source_signature(paths):
         {
             "name": path.name,
             "bytes": path.stat().st_size,
-            "mtime_ns": path.stat().st_mtime_ns,
+            "sha256": sha256_file(path),
         }
         for path in paths
     ]
@@ -211,10 +214,14 @@ def merge_regional_sources(cache_dir, sources, rebuild=False):
     """Cache a sorted, ID-deduplicated union of the two OSM regional extracts."""
     target = cache_dir / MERGED_SOURCE_NAME
     manifest = cache_dir / MERGED_MANIFEST_NAME
-    signature = source_signature(sources)
+    signature = {
+        "sources": source_signature(sources),
+        "implementation": sha256_file(Path(__file__)),
+    }
     if not rebuild and target.is_file() and manifest.is_file():
         try:
-            if json.loads(manifest.read_text(encoding="utf-8")) == signature:
+            cached = json.loads(manifest.read_text(encoding="utf-8"))
+            if cached == {**signature, "output_sha256": sha256_file(target)}:
                 print(f"Using cached regional union: {target}")
                 return target, False
         except (OSError, ValueError):
@@ -229,6 +236,7 @@ def merge_regional_sources(cache_dir, sources, rebuild=False):
         count = merge_osm_pbf_files(sources, tmp)
         if not count or not tmp.is_file() or not tmp.stat().st_size:
             raise RuntimeError("Merged OSM PBF is empty")
+        signature["output_sha256"] = sha256_file(tmp)
         manifest_tmp.write_text(json.dumps(signature, indent=2) + "\n", "utf-8")
         tmp.replace(target)
         manifest_tmp.replace(manifest)
@@ -288,9 +296,29 @@ def prepare_raw_source(cache_dir, update=False):
 def build_cache(cache_dir, update=False, rebuild=False):
     source, source_changed = prepare_raw_source(cache_dir, update)
     transport_pbf = cache_dir / TRANSPORT_CACHE_NAME
-    if update or rebuild or source_changed or not transport_pbf.is_file():
+    manifest = transport_pbf.with_suffix(".manifest.json")
+    implementation = hashlib.sha256()
+    for name in ("osm_sources.py", "transport.py", "common.py"):
+        implementation.update((Path(__file__).parent / name).read_bytes())
+    signature = {
+        "source": source_signature([source]),
+        "implementation": implementation.hexdigest(),
+    }
+    try:
+        cached = json.loads(manifest.read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        cached = None
+    valid = transport_pbf.is_file() and cached == {
+        **signature,
+        "output_sha256": sha256_file(transport_pbf),
+    }
+    if update or rebuild or source_changed or not valid:
         print("Selecting all bus/tram/trolleybus networks and urban rail routes...")
         build_transport_extract(source, transport_pbf)
+        signature["output_sha256"] = sha256_file(transport_pbf)
+        temporary = manifest.with_suffix(".tmp")
+        temporary.write_text(json.dumps(signature, ensure_ascii=True), encoding="ascii")
+        temporary.replace(manifest)
     else:
         print(f"Using cached: {transport_pbf}")
     return transport_pbf, source

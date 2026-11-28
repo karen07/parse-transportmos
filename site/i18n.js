@@ -1,11 +1,9 @@
 /* Load one locale catalog before the application starts. No map data is duplicated. */
 const transportI18n = (() => {
     const api = { messages: {}, language: 'ru' };
-    const version = document.querySelector('meta[name="application-version"]').content;
-    const resource = (name) =>
-        new URL('i18n/' + name + '?v=' + encodeURIComponent(version), document.baseURI);
+    const resource = (name) => new URL('i18n/' + name, document.baseURI);
     async function read(name) {
-        const response = await fetch(resource(name));
+        const response = await fetch(resource(name), { cache: 'no-cache' });
         if (!response.ok) throw new Error('Locale resource HTTP ' + response.status);
         return response.json();
     }

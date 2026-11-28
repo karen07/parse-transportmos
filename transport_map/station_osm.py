@@ -50,6 +50,10 @@ class StationEntranceCollector(OsmiumSimpleHandler):
         self._way_platform_names = {}
         self.facility_nodes = {}
         self.facility_access = defaultdict(dict)
+        self.explicit_facility_access = defaultdict(set)
+        self.entrance_surface = {}
+        self.platform_selection = {}
+        self.platform_candidates_before_selection = {}
         self.areas = []
         self.area_groups = []
         self.area_route_stops = defaultdict(set)
@@ -65,6 +69,16 @@ class StationEntranceCollector(OsmiumSimpleHandler):
         tags = node.tags
         if tags.get("railway") in ("station", "halt", "platform") or (
             tags.get("public_transport") in ("station", "platform")
+            or (
+                tags.get("public_transport") == "stop_position"
+                and (
+                    "n" + str(node.id) in self.rail_stops
+                    or any(
+                        tags.get(mode) == "yes"
+                        for mode in ("train", "subway", "light_rail")
+                    )
+                )
+            )
         ):
             key = "n" + str(node.id)
             if tags.get("railway") == "platform" or (
@@ -100,6 +114,12 @@ class StationEntranceCollector(OsmiumSimpleHandler):
         role = (tags.get("entrance") or "").lower()
         direction = 12 if role == "exit" else 13 if role == "entrance" else 11
         self.entrances[node.id] = (round(x, 1), round(y, 1), direction)
+        self.entrance_surface[node.id] = (
+            tags.get("level") in (None, "0", "0.0")
+            and tags.get("layer") in (None, "0", "0.0")
+            and tags.get("tunnel") in (None, "no")
+            and tags.get("bridge") in (None, "no")
+        )
 
     def relation(self, relation):
         kind = relation.tags.get("public_transport")
@@ -114,7 +134,14 @@ class StationEntranceCollector(OsmiumSimpleHandler):
         else:
             self.areas.append((relation.id, relation.tags.get("name"), members))
 
-    def resolve(self, stops, way_names=None, way_centers=None, platform_way_ids=None):
+    def resolve(
+        self,
+        stops,
+        way_names=None,
+        way_centers=None,
+        platform_way_ids=None,
+        facility_way_nodes=None,
+    ):
         """Match same-area stops by ID, or by station name AND proximity.
 
         Only a real stop_area relation grants access. Name-only matching
@@ -122,6 +149,7 @@ class StationEntranceCollector(OsmiumSimpleHandler):
         """
         way_names = way_names or {}
         way_centers = way_centers or {}
+        facility_way_nodes = facility_way_nodes or {}
         platform_keys = self.platform_objects | {
             "w" + str(ident) for ident in (platform_way_ids or ())
         }
@@ -133,21 +161,46 @@ class StationEntranceCollector(OsmiumSimpleHandler):
             label = canonical_station_name(stop.get("name"))
             if label:
                 by_name[label].append(stop)
+        exact_anywhere = {
+            key
+            for _, _, members in self.areas
+            for key, _ in members
+            if key in stop_by_id
+        }
         areas_seen = 0
         for relation_id, area_name, members in self.areas:
             entrances = {}
-            for key, role in members:
+            # An explicitly associated station building may carry entrance
+            # nodes on its outline instead of listing them in stop_area.
+            # Explicit relation roles always take precedence over outline hints.
+            member_keys = {key for key, _role in members}
+            outline_members = sorted(
+                {
+                    ("n" + str(ident), "")
+                    for key, _role in members
+                    for ident in facility_way_nodes.get(key, ())
+                    if ident in self.entrances and "n" + str(ident) not in member_keys
+                }
+            )
+            for key, role in list(members) + outline_members:
                 if not key.startswith("n"):
                     continue
                 entry = self.entrances.get(int(key[1:]))
                 if entry is None:
                     continue
                 direction = entry[2]
-                if role == "entry_only":
-                    direction = 13
-                elif role == "exit_only":
-                    direction = 12
-                entrances[int(key[1:])] = (entry[0], entry[1], direction)
+                if role in ("entry_only", "entrance_only", "exit_only"):
+                    restricted = 12 if role == "exit_only" else 13
+                    direction = restricted if direction in (11, restricted) else 0
+                entrance_id = int(key[1:])
+                old = entrances.get(entrance_id)
+                if old is not None and old[2] != direction:
+                    # A repeated member is not evidence for ignoring restrictions.
+                    if old[2] == 0 or direction == 11:
+                        direction = old[2]
+                    elif old[2] != 11:
+                        direction = 0
+                entrances[entrance_id] = (entry[0], entry[1], direction)
             # A stop_area can identify a transfer even if no station
             # entrances are mapped. Do not discard its membership.
             locations = [entry[:2] for entry in entrances.values()]
@@ -167,7 +220,7 @@ class StationEntranceCollector(OsmiumSimpleHandler):
             matched = set(exact)
             for label in labels:
                 for stop in by_name.get(label, ()):
-                    if stop["id"] in matched:
+                    if stop["id"] in matched or stop["id"] in exact_anywhere:
                         continue
                     # A stop_area is station-specific, but names can repeat.
                     # Match named platform/station geometry or an entrance,
@@ -196,6 +249,10 @@ class StationEntranceCollector(OsmiumSimpleHandler):
             for stop_id in matched:
                 stop = stop_by_id[stop_id]
                 limit = 400.0 if "metro" in stop.get("modes", ()) else 650.0
+                if stop_id in exact:
+                    for key, _role in members:
+                        if key.startswith("n") and int(key[1:]) in self.facility_nodes:
+                            self.explicit_facility_access[stop_id].add(int(key[1:]))
                 for key, role in platforms:
                     center = self.station_centers.get(key) or way_centers.get(key)
                     if center is None:
@@ -203,7 +260,19 @@ class StationEntranceCollector(OsmiumSimpleHandler):
                     distance = math.hypot(stop["x"] - center[0], stop["y"] - center[1])
                     if distance > limit:
                         continue
-                    self.platform_access[stop_id][key] = role
+                    old = self.platform_access[stop_id].get(key)
+                    if old is None or old == role:
+                        self.platform_access[stop_id][key] = role
+                    elif (
+                        "entry_only" in old
+                        and "exit_only" in role
+                        or ("exit_only" in old and "entry_only" in role)
+                    ):
+                        self.platform_access[stop_id][key] = "conflicting_roles"
+                    elif old != "conflicting_roles" and (
+                        "entry_only" in role or "exit_only" in role
+                    ):
+                        self.platform_access[stop_id][key] = role
                 for entrance_id, entrance in entrances.items():
                     # Avoid an exit for a different platform at far end of
                     # an interchange when the stop was name-matched.
@@ -215,6 +284,12 @@ class StationEntranceCollector(OsmiumSimpleHandler):
                             > limit
                         ):
                             continue
+                    old = self.access[stop_id].get(entrance_id)
+                    if old is not None and old[2] != entrance[2]:
+                        if old[2] == 0 or entrance[2] == 11:
+                            entrance = old
+                        elif old[2] != 11:
+                            entrance = (entrance[0], entrance[1], 0)
                     self.access[stop_id][entrance_id] = entrance
         self.matched_areas = areas_seen
         print(

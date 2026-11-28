@@ -1,0 +1,93 @@
+{
+    "type": "FeatureCollection",
+    "features": [
+        {
+            "type": "Feature",
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    37.6,
+                    55.75
+                ]
+            },
+            "properties": {
+                "feature_type": "stop",
+                "stop_id": "n0",
+                "name": "Stop 0",
+                "routes": [
+                    "bus:1"
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    37.601,
+                    55.75
+                ]
+            },
+            "properties": {
+                "feature_type": "stop",
+                "stop_id": "n1",
+                "name": "Stop 1",
+                "routes": [
+                    "bus:1"
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    37.602,
+                    55.75
+                ]
+            },
+            "properties": {
+                "feature_type": "stop",
+                "stop_id": "n2",
+                "name": "Stop 2",
+                "routes": [
+                    "bus:1"
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [
+                    [
+                        37.6,
+                        55.75
+                    ],
+                    [
+                        37.601,
+                        55.75
+                    ],
+                    [
+                        37.602,
+                        55.75
+                    ]
+                ]
+            },
+            "properties": {
+                "feature_type": "route",
+                "route_key": "bus:1",
+                "relation_id": 1,
+                "mode": "bus",
+                "route": "bus",
+                "ref": "1",
+                "stops": [
+                    "n0",
+                    "n1",
+                    "n2"
+                ],
+                "geometry_source": "osm_ways"
+            }
+        }
+    ]
+}
