@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -21,7 +22,11 @@ def safe_file(root, name):
     if relative.is_absolute() or ".." in relative.parts or relative.as_posix() != name:
         raise ValueError(f"Invalid publication path: {name}")
     path = root / relative
-    if not path.is_file() or path.resolve() != root.resolve() / relative:
+    if (
+        not path.is_file()
+        or path.stat().st_size == 0
+        or path.resolve() != root.resolve() / relative
+    ):
         raise ValueError(f"Missing or unsafe publication file: {name}")
     return path
 
@@ -32,7 +37,7 @@ def publication_names(root, entry):
         raise ValueError("Invalid publication entry")
     base = Path(entry).stem
     config_name = base + "-config.json"
-    config = json.loads(safe_file(root, config_name).read_text(encoding="ascii"))
+    config = json.loads(safe_file(root, config_name).read_text(encoding="utf-8"))
     names = {
         entry,
         config_name,
@@ -86,8 +91,9 @@ def publication_names(root, entry):
 def write_manifest(output, write_bytes):
     root = output.parent
     names, _ = publication_names(root, output.name)
-    records = {name: sha256_file(safe_file(root, name)) for name in sorted(names)}
-    manifest = {"entry": output.name, "files": records}
+    for name in names:
+        safe_file(root, name)
+    manifest = {"entry": output.name, "files": sorted(names)}
     write_bytes(
         root / MANIFEST, (json.dumps(manifest, indent=2) + "\n").encode("ascii")
     )
@@ -95,51 +101,35 @@ def write_manifest(output, write_bytes):
 
 def stage_publication(root, destination):
     root, destination = Path(root), Path(destination)
-    manifest = json.loads((root / MANIFEST).read_text(encoding="ascii"))
-    records = manifest["files"]
+    manifest = json.loads(safe_file(root, MANIFEST).read_text(encoding="utf-8"))
+    names = manifest["files"]
     expected_names, config = publication_names(root, manifest["entry"])
-    if set(records) != expected_names:
+    if (
+        not isinstance(names, list)
+        or len(names) != len(expected_names)
+        or set(names) != expected_names
+    ):
         raise ValueError("Incomplete publication manifest")
-    source = Path(__file__).resolve().parents[1] / "web"
-    base = Path(manifest["entry"]).stem
     from .common import PROJECT_VERSION
 
     if config["version"] != PROJECT_VERSION:
         raise ValueError("Generated application version differs from source")
     html = safe_file(root, manifest["entry"]).read_text(encoding="utf-8")
-    if f'name="application-version" content="{config["version"]}"' not in html:
+    version = re.escape(config["version"])
+    if not re.search(r'name="application-version"\s+content="' + version + '"', html):
         raise ValueError("Generated HTML/config identity mismatch")
-    entry = (source / "routes.js").read_bytes()
-    if safe_file(root, base + ".js").read_bytes() != entry:
-        raise ValueError("Generated entry differs from source")
-    for generated, original in (
-        (base + ".css", "routes.css"),
-        (config["data_worker_file"], "routes-data-worker.js"),
-        ("boot-loader.js", "boot-loader.js"),
-        ("i18n.js", "i18n.js"),
-        ("styles/light.json", "styles/light.json"),
-        ("styles/dark.json", "styles/dark.json"),
-    ):
-        if safe_file(root, generated).read_bytes() != (source / original).read_bytes():
-            raise ValueError(f"Generated asset differs from source: {generated}")
-    for name in records:
-        if name.startswith(("routing/", "rendering/", "ui/")):
-            relative = name
-            if safe_file(root, name).read_bytes() != (source / relative).read_bytes():
-                raise ValueError(f"Generated module differs from source: {relative}")
     if destination.exists():
         raise FileExistsError(destination)
-    for name, expected in records.items():
-        if sha256_file(safe_file(root, name)) != expected:
-            raise ValueError(f"Publication checksum mismatch: {name}")
+    for name in names:
+        path = safe_file(root, name)
+        if name.endswith(".json"):
+            json.loads(path.read_text(encoding="utf-8"))
     destination.mkdir(parents=True)
     try:
-        for name in records:
+        for name in names:
             target = destination / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(safe_file(root, name), target)
-            if sha256_file(target) != records[name]:
-                raise ValueError(f"Publication changed while staging: {name}")
         if manifest["entry"] != "index.html":
             shutil.copyfile(destination / manifest["entry"], destination / "index.html")
         shutil.copyfile(root / MANIFEST, destination / MANIFEST)

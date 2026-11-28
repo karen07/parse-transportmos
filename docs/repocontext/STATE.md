@@ -1,4 +1,30 @@
-# Checkpoint: v0.19.0 client boundary candidate
+# Checkpoint: v0.19.2 publication without file digests
+
+Baseline: v0.19.1 source archive. Remove publication file digests and source
+byte comparisons so generated text may be formatted before release. Manifest
+contains the entry and a list of files. Retain path/allowlist, nonempty file,
+JSON and version checks, staging cleanup and release binary decoder checks.
+Keep cache, input provenance, vendor package and geometry identity hashes.
+Refresh existing web assets once to write the new manifest; no wire change.
+VERIFY: inner `tests/fast.sh` passed on Node.js 22.16.0, 32/33 Python tests
+(pyosmium unavailable), JS regressions and offline fixture decoder. The
+publication regression formats JSON, JS, CSS and HTML before staging and
+rejects malformed JSON and missing graph. Docker and live Pages not tested.
+No routing or UI changes. Coverage remains PARTIAL.
+
+## Prior Docker runner evidence (v0.19.1)
+
+Baseline: v0.19.0 source archive; all baseline manifest source hashes matched.
+Both fast and browser tests now use Docker. Fast image includes Node.js 22,
+Python and pyosmium 4.x. CI uses the same fast image for regression and
+synthetic benchmark; the separate OSM job is superseded.
+VERIFY: inner `tests/fast.sh` passed on local Node.js 22.16.0: 32/33 Python
+checks (pyosmium missing), all JS and publication checks. Synthetic benchmark
+ran. Shell syntax, workflow YAML and mocked Docker dispatch/failure checks
+passed. Docker is unavailable here, so real image build, parser with pyosmium
+and browser E2E remain unverified. No routing or UI behavior change.
+
+## Prior client boundary evidence (v0.19.0)
 
 Baseline: v0.18.4 source archive; 86/86 source hashes verified against it.
 DESIGN: preserve appearance and behavior; separate round orchestration,

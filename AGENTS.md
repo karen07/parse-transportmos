@@ -21,7 +21,7 @@ relevant scenarios in `docs/validation.md`.
 
 Source-only releases include committed automated tests and fixtures, but exclude
 generated `build/`, `site/`, caches and test artifacts.
-Do not edit generated files. Python and JavaScript must be ASCII. Keep source
+Do not manually change generated behavior; text formatting is allowed. Python and JavaScript must be ASCII. Keep source
 Python and generated HTML lines within 100 characters. Other text may contain
 Russian letters, but no decorative Unicode characters. Do not introduce a
 backend, npm build tool, compatibility layer or data migration by default.

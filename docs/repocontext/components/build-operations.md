@@ -1,6 +1,6 @@
 # Compiler operation and cache lifecycle
 
-Observed v0.19.0 baseline. CLI contract owner; graph semantics, wire format and
+Observed v0.19.2 baseline. CLI contract owner; graph semantics, wire format and
 validation remain in the linked canonical documents.
 
 ## CLI interface
@@ -87,9 +87,10 @@ remain reusable. See `tests/test_cache_contract.py`.
 ## Publication and failure diagnosis
 
 `publication.py#stage_publication` derives an exact allowlist from current
-source and config, verifies the application version, selected generated assets,
-modules and SHA-256 records, rejects unsafe paths and existing stage directory.
-Copy, rehash, add index.html alias if needed; remove incomplete stage on error.
+source and config, verifies the application version, safe nonempty files and
+JSON syntax, rejects unexpected manifest paths and existing stage directory.
+No publication hashes or source byte comparisons. Copy, add index.html alias
+if needed; remove incomplete stage on error. Formatting text is allowed.
 GitHub release/workflow_dispatch calls test workflow first, then stages committed
 site, decodes graph+geometry and uploads attempt-specific artifact; deploy job
 polls REST metadata up to 24 x 5 s and fails if ID does not match. Prereleases
@@ -103,7 +104,7 @@ before retrying. No npm executable needed. Browser still needs external tiles.
 
 For a reported issue: preserve the input snapshot and audit, select CLI scope,
 compare stable OSM IDs, and distinguish missing input, rejection of an inferred
-edge and real mapped connectivity. Tests: `tests/test_model.py#test_clean_build_refresh_stage_and_corruption`,
+edge and real mapped connectivity. Tests: `tests/test_model.py#test_clean_build_refresh_stage_and_formatting`,
 `#test_source_hash_changes_with_content`, `#test_vendor_integrity`,
 `tests/test_osm_parser.py`, `tests/audit-compare.py`. Full Moscow and live
 browser behavior remain unverified by this documentation pass.

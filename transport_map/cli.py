@@ -246,9 +246,6 @@ def write_build_manifest(args):
         "generator": {
             p.name: sha256_file(p) for p in sorted(Path(__file__).parent.glob("*.py"))
         },
-        "site_manifest_sha256": sha256_file(
-            Path(args.output).parent / "site-manifest.json"
-        ),
     }
     write_atomic_bytes(
         cache / "build-manifest.json",

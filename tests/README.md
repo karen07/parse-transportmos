@@ -8,7 +8,9 @@ tests/run.sh browser
 tests/run.sh
 ```
 
-Fast tests use Python unittest and Node.js 22. They test directed walking,
+Both modes run in Docker; no host Python or Node.js is required. The first
+image build downloads the base images and dependencies. Fast tests use
+Python unittest and Node.js 22 with pyosmium 4.x. They test directed walking,
 terminal nodes, route geometry, RAPTOR labels, spatial rings, URL state,
 geometry retries, clean fixture compilation, asset refresh, publication
 integrity and the real worker decoder. Only the vendor download is replaced
@@ -24,7 +26,7 @@ structural decoder corruption tests and audit comparison tests. See the
 validation contract for exact coverage, audit comparison and benchmark commands.
 
 The OSM parser fixture exercises real extraction when pyosmium is installed.
-CI installs it in a separate environment and runs that test without skips.
+The fast image installs pyosmium for both local and CI runs.
 The obstacle index also has offline differential tests independent of pyosmium.
 
 For full-data startup timings, see `tests/benchmark-startup.mjs` and the

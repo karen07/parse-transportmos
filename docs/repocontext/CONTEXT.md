@@ -2,7 +2,7 @@
 
 ## Identity and constraints
 
-Observed baseline: parse-transportmos 0.19.0, Python OSM compiler and static
+Observed baseline: parse-transportmos 0.19.2, Python OSM compiler and static
 browser application (native JS modules, Leaflet, MapLibre, Canvas). OSM topology
 and estimated speeds/waits, not a timetable or verified public accessibility.
 The network is limited by the MKAD polygon plus configured buffer and walking
@@ -36,7 +36,7 @@ build/site output, downloaded data, caches or test artifacts. Follow
   geographic rings. Hidden layers do not block completion. Theme/language
   changes preserve camera and selection. URL stores query state, not camera.
 - [Build operations](components/build-operations.md): distinguish input
-  snapshot hashes, intermediate cache keys and publication integrity checks; use the
+  snapshot hashes, intermediate cache keys and publication structure checks; use the
   current binary format for asset-only refresh. Local pinned libraries and
   external map tiles are separate dependencies.
 
@@ -50,8 +50,8 @@ modules own computation, and the coverage renderer owns its own frame queue.
 Reusable routing modules do not depend on DOM. `.github/workflows/deploy.yml` tests and stages
 an already generated site; it does not compile all Moscow data in CI.
 
-Use `tests/run.sh fast` for offline regression and `tests/run.sh browser` for
-Docker Chromium. For graph changes rebuild with `--report-json build/audit.json`
+Use `tests/run.sh fast` for offline regression in Docker and
+`tests/run.sh browser` for Docker Chromium. Only Docker is required on the host. For graph changes rebuild with `--report-json build/audit.json`
 and compare identical OSM snapshots. See [validation](../validation.md) for
 scope and known test limitations. A source hash establishes freshness only,
 not correctness. See STATE for actual test results; Moscow and browser acceptance remain open.

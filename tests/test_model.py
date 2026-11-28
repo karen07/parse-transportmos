@@ -130,7 +130,7 @@ def build_fixture(root, offline=False):
 
 
 class PublicationTests(unittest.TestCase):
-    def test_clean_build_refresh_stage_and_corruption(self):
+    def test_clean_build_refresh_stage_and_formatting(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             output = build_fixture(root, offline=True)
@@ -177,13 +177,42 @@ class PublicationTests(unittest.TestCase):
                     )
             site_builder.write_atomic_bytes(site / "unrelated.txt", b"keep")
             self.assertEqual(original, sha256_file(network))
+            # Formatting generated text must not invalidate publication.
+            for path in site.rglob("*.json"):
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                path.write_text(
+                    json.dumps(payload, indent=4, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+            for pattern in ("*.js", "*.css"):
+                for path in site.rglob(pattern):
+                    path.write_bytes(path.read_bytes() + b"\n")
+            output.write_text(
+                output.read_text().replace(
+                    'name="application-version" content=',
+                    'name="application-version"\n content=',
+                )
+            )
+            manifest = json.loads((site / "site-manifest.json").read_text())
+            self.assertIsInstance(manifest["files"], list)
+            self.assertNotIn(
+                "site_manifest_sha256",
+                json.loads((root / "build/build-manifest.json").read_text()),
+            )
             target = root / "staged"
             stage_publication(site, target)
             self.assertEqual((target / "index.html").read_bytes(), output.read_bytes())
             self.assertFalse((target / "unrelated.txt").exists())
             self.check_module_http(root, "site")
             self.check_module_http(root, "staged")
-            network.write_bytes(b"damaged")
+            catalog = site / "i18n/en.json"
+            valid = catalog.read_bytes()
+            catalog.write_bytes(b"not json")
+            with self.assertRaises(ValueError):
+                stage_publication(site, root / "invalid-json")
+            self.assertFalse((root / "invalid-json").exists())
+            catalog.write_bytes(valid)
+            network.unlink()
             with self.assertRaises(ValueError):
                 stage_publication(site, root / "invalid")
             self.assertFalse((root / "invalid").exists())

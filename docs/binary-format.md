@@ -60,20 +60,22 @@ integrity before extracting selected regular files and license notices.
 Downloaded packages live in `build/vendor/`; first build requires npm registry
 access, but not npm itself. External vector basemap still needs network access.
 
-`site-manifest.json` lists publication paths and SHA-256 checksums for CI
-integrity, not URL versioning. Only listed files are staged for GitHub Pages.
-Stage validates source asset bytes, HTML/config application version, vendor
-allowlist and file integrity. The release workflow decodes the published graph
-and geometry before upload. Build into a clean site directory when changing
-publication layout; no migration of old hashed paths. One writer per site;
+`site-manifest.json` lists the entry and publication paths, without digests.
+Only listed files are staged for GitHub Pages. Stage validates the exact
+allowlist, safe nonempty files, JSON syntax and HTML/config application version.
+Formatting generated text is allowed; byte equality with source is not required.
+The release workflow decodes the published graph and geometry before upload.
+Stage does not certify byte integrity or semantic equality with source. Build
+into a clean site directory when changing publication layout; no migration of old hashed paths. One writer per site;
 stop local serving during rebuild. Reload open tabs after deployment. Stable
 URLs do not guarantee atomic updates for cached clients across deployments.
 
 Asset-only refresh requires an existing site with current stable filenames and
 binary format; preserves binary bytes and regenerates the manifest. Do not
-edit generated files. Acceptance: byte-identical entry and modules, all
-relative imports resolve over HTTP, no version queries, fixed binary names,
-refresh preserves data, staged files match manifest and source.
+manually change generated behavior. Acceptance: byte-identical entry and modules
+at generation, all relative imports resolve over HTTP, no version queries, fixed
+binary names, refresh preserves data, staging accepts reformatted text and rejects
+missing files, invalid JSON and version mismatch.
 
 Geometry errors retain the stop-chain fallback. The single-flight loader in
 `rendering/deferred-geometry.js` retries on a later demand after a five-second

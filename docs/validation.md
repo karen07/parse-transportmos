@@ -81,10 +81,15 @@ OSM verification may be claimed from syntax checks or small fixtures alone.
 ## Automated checks
 
 ```sh
-tests/run.sh fast     # Python 3 and Node.js 22+, no downloads
-tests/run.sh browser  # Docker only on host; builds actual fixture site
+tests/run.sh fast     # Docker: Python, Node.js 22 and pyosmium
+tests/run.sh browser  # Docker: Chromium and real fixture site
 tests/run.sh          # Both stages
 ```
+
+Both modes require only Docker on the host. The first image build needs network
+access for base images and dependencies; subsequent builds reuse Docker layers.
+The fast container runs with a read-only source mount and writes temporary
+fixtures outside the checkout. Its regression run needs no network.
 
 The fast suite uses deterministic graph cases, the actual Python compiler and
 JS worker decoder, and malformed inputs. Vendor output is substituted only
@@ -104,12 +109,11 @@ The release additionally validates and decodes the actual staged dataset.
 
 `build/build-manifest.json` records the full graph build: source URLs, local
 input filenames, sizes and SHA-256 hashes, generator module digests, Python
-and osmium versions, effective options and the publication manifest digest.
+and osmium versions and effective options.
 Regional PBF merge and extract cache keys use content and implementation
 fingerprints. Keep the exact input files if an identical snapshot is needed;
 a later download may contain new OSM edits. An asset-only refresh leaves the
-full-build provenance record intact, so its site manifest digest describes
-the original full build, not later UI-only refreshes. No manifest claims
+full-build provenance record intact. No manifest claims
 bit-identical output across untested Python/osmium versions.
 
 ## Differential and property checks
@@ -151,8 +155,10 @@ Columnar stream encoding preserves the order and values of all decoded arrays.
 A full rebuild is required when changing the binary contract; UI-only refresh
 rejects outdated formats before modifying assets.
 
-CI additionally runs the real OSM parser fixture with pyosmium installed.
-The fast offline suite skips only this parser test if pyosmium is unavailable.
+The fast image installs pyosmium 4.x and checks its import at build time.
+The real OSM parser fixture runs in the same fast suite locally and in CI.
+Direct execution of the inner script outside Docker can skip the parser test
+if pyosmium is unavailable.
 Obstacle intersection tests and station attachment tests still run offline.
 
 For startup measurement on a locally generated site, use the matching source

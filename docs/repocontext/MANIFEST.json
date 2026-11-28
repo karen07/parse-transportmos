@@ -1,10 +1,10 @@
 {
     "schema_version": 1,
     "project_id": "parse-transportmos",
-    "application_version": "0.19.0",
+    "application_version": "0.19.2",
     "content_language": "en",
     "scope": {
-        "baseline_archive": "parse-transportmos-source-v0.19.0.tar.gz",
+        "baseline_archive": "parse-transportmos-source-v0.19.2.tar.gz",
         "excluded": [
             "generated build/site",
             "caches",
@@ -14,28 +14,29 @@
         ],
         "hash_scope": "all source archive paths outside docs/repocontext; pack documents hashed separately"
     },
-    "fingerprint_sha256": "0379e5cd26d13b9d14f01b44eb4596282052716a27255b5f90d2eb8ff38f599c",
+    "fingerprint_sha256": "492db9e1446367c4eedf8a9a4de4db989ae136f070e8e0799df44d2c33c0da9e",
     "fingerprint_method": "SHA-256 of sorted UTF-8 path + NUL + lowercase SHA-256 hex + LF records",
     "source_hashes": {
         ".github/workflows/deploy.yml": "933e87d28cc0e3ec117f8e015e9005ef75b060e53ede99f10c3c73f96d9a30b8",
-        ".github/workflows/test.yml": "c1c036e323f968c13cd25e03a6ce19d3a6e206edcd72c072317cbe5cc1154424",
+        ".github/workflows/test.yml": "a24259f1ef4123a58300ea4deb2ff345cfaf72a00088ec489d63babb7c2969cd",
         ".gitignore": "8a2e1e1a1bda459fb825c1a5cb875f5b1fca293e9fb75998ffa959b1e8fab565",
-        "AGENTS.md": "532bf43b4fca08c5ecb2b26efd6aa80d03e001badff9a6044c4fa8b374075519",
+        "AGENTS.md": "6e99ae192e86992439c1310519aa623b85992ddf404e17399424b5a18f4608e5",
         "LICENSE": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
-        "README.md": "176e748ea5271f5a4d87c4d6c1925006128c84f942a6b4c0c7bfacbf62389904",
+        "README.md": "2f7a7204e429762d8079025b463abf0743a9ac054b2ee7b342e46a634a67bf11",
         "assets/apple-touch-icon.png": "cc8e5d63986752de984e9cae7d8124085dfe60abf1cee7272705c323c7dab964",
         "assets/favicon-32.png": "9a22ba4fbfe38c455ad2e072e1af4678f77ed250957294e4024f5ca3c1a2e7ff",
         "assets/favicon.ico": "696233468d3e7a8a4000d147e092569ed9486e936c72c3a452a59f4c2538915f",
         "assets/favicon.svg": "59474ca60924f7f7ab0948b25ff3a11dacdb799330ea1c01b622d5a15777fabf",
         "build-transport-map.py": "48865f7d870fc898c6e6465943191bfd624f64607ffe7ef4beadd199634d9ee3",
         "docs/architecture.md": "3b2ddaf62d9fb705b341c1c3de86baa7252634f8d731989796c21bc1a525ea23",
-        "docs/binary-format.md": "67d1ac91b503a724797b63fcf2991c7a852cc21255b34ecdfbc45b0ed95dc5b8",
+        "docs/binary-format.md": "97caba7350db942ed7aa43629f4ce8e3953b22df7d79f1c3e2b68fa2945d21cf",
         "docs/graph-model.md": "eae08cc747b0225438c3a4435289d5141967557c3ddfc8bbf5a7ffba68a94b91",
         "docs/rendering.md": "107459bdce633cd4791374d0c5da068881e77c966d27ad6dae34d3745ed517bb",
         "docs/routing.md": "348c453046db9fc5d4046beba358d579f814cdec310d51889b52fcbe62977814",
-        "docs/validation.md": "28d75db5862ace78d62cd0bc034ac2ec5fbd859ada57a5c735e672a237f2a683",
+        "docs/validation.md": "5c0f9121befb55019e6dbc4797674f6a6e094f12119cace0e3faf375ec80156b",
         "tests/Dockerfile.browser": "c0068908f6a6dd57fc232f5ddce6da895c922348e5f3a32a0026ab8f6eace4c0",
-        "tests/README.md": "f5c50ab959f9a29bcb1efcc4cc1c3ed7bdfccd48011842dbddb11fc62d3ca961",
+        "tests/Dockerfile.fast": "9f58af0870aa2950c6c89856e6e4b4215c05489cd16728c5b44c629392d63477",
+        "tests/README.md": "8201710a576f641ebee547905231640d17043faf1984efd2608afa6ef17eb5bb",
         "tests/audit-compare.py": "b99602bc63f3efbfa3de295abe1e643fed7ee44e146c5afbe90ac41bd903c210",
         "tests/benchmark-startup.mjs": "444e7024158c109e6daf6daebc8900e3568b0c8584eaae1cc9cf65ade41e58d6",
         "tests/benchmark.mjs": "390959f1e3f77f08110122d763f5491bd61f53e042c23266be6a6b550c22374e",
@@ -44,16 +45,17 @@
         "tests/check-source.py": "d0d868e5c49c55d5432eb332d73f8ab760c39ed93c0026de29c9292ec084e252",
         "tests/client-flow.mjs": "29659a5a29fbf64297a2a6ee116af20a9fa8821746dd4c7524e10f784c6ddf99",
         "tests/coverage-wave.mjs": "a113cf275bd404562ffdf32f001c0906f81ec84249e4714e1f0062936d711d47",
+        "tests/fast.sh": "d2cbf91bbd431fb125bd35bb0d68756afe047bab5f6af299186a66a710974e31",
         "tests/fixtures/osm-quality.osm": "ae2b45891b0ce0ffdde4ee760f7a163815ab7be3b4442c6cc8a65c8f5472a92a",
         "tests/fixtures/routes.json": "9af78b8c90264d11affd61fdc91fe688d056c7bb76ef620443dd7c38a7486b2a",
         "tests/fixtures/walking.json": "d196dd627405dbc8159f6ef309e1e4e4389869e39e84087d000a2b850fd5a335",
         "tests/model.mjs": "8c6e1534e0bc6f5982dd305970eee2f9e6e9eef333a9aebef92fdf2032c9f3de",
         "tests/raptor-driver.mjs": "572d35883f90ea304d8f6b76d07f8a54f15b58cde28232534023be61d32afe7a",
-        "tests/run.sh": "d871d853c16d8a5e2af0ecd11e0741385c06361b40371777a219d7e9bdc6ae0a",
+        "tests/run.sh": "6ca7f7f75d1929538a05741ad142b027f6f883f45357809693b43b70c82718ef",
         "tests/test_audit_compare.py": "dbf298200662f539374192c8bce7c5208b15c6a93dedc318909889f568ef1541",
         "tests/test_cache_contract.py": "f9fd474621ade9a8bed6dd08803c1c3e35d3e53e1a1de18dbda808cee6918de9",
         "tests/test_differential.py": "dd24f005decbefe21855594a37114c0361597b332cec42b5d3eaa9d03da90205",
-        "tests/test_model.py": "0ca8333c534d34aaa996046a3921a33adfede26db04c36d921d3ca691d343a1f",
+        "tests/test_model.py": "7404a578b946d687d85eb290fd19aa671b88b08520f2a5c231b11f943453d15c",
         "tests/test_osm_parser.py": "c922fb7296b73760bf8044d4e5432c62d1af7af560686d68a6ae01e1c1cfdbe2",
         "tests/test_osm_quality.py": "a5c596966472f3e24e443b27c6cf0130e0dfe975e84430d8de85eca0099c2715",
         "tests/validate-site.cjs": "ec8b8ee7285113cd969e26f5ca01654acbe3bfd008a68027d6514351883c267e",
@@ -61,14 +63,14 @@
         "transport_map/__init__.py": "5903ef11e7f6eb035295675cb909e2c949fef040cc67e7e02b88d771b7b82bec",
         "transport_map/area.py": "49458e5d0cc48fc26cd64ccd7d0a5c879ba5de5b2d0723a90121f6989d02492f",
         "transport_map/boot_svg.py": "ab261e6791c0b93ea5c5a7f669ab6e89f4c60a043c6dc122f0fbfe29ead39387",
-        "transport_map/cli.py": "df7939dc6c069324139f38cef4e1aa233557d4ee71ad5d173b06a87f479c9be6",
-        "transport_map/common.py": "577a324f793e3ead7b4d8dc4f6458304f381c2f590239b54b6977ccc1bb2e428",
+        "transport_map/cli.py": "8c7361489988b9dbd3f6521ed5e295eb1a8ddc0ce13786208729560fde2f012b",
+        "transport_map/common.py": "098799abc68ee44cd31ce5cb852c10688ff6586c2db9576fac6dda86500f18e1",
         "transport_map/diagnostics.py": "c3a356d56b66d1994857bdba777119f2e23ec3cf55626e89f95688dca20b2e82",
         "transport_map/i18n.py": "05e0b95286091bec9c98c5d88c5dfc577e6d7cc4a22764de5d2450774676d94e",
         "transport_map/major_roads.py": "c51c3dce6c1780fa543b4f13db14b7014c851661282cdb1ad40b599907eaf5ef",
         "transport_map/osm_sources.py": "3d63013899d167ab220092c1a0bc2b9432dcf09231d09a40d68b77c33f7d23bd",
         "transport_map/pedestrian.py": "095be73a69c7ab118e8ec82b3c84c255cb34b2f7216c1351b9a8236ff313878a",
-        "transport_map/publication.py": "605692b5d95190bddf415091de8894c7f0b4b1ef150413243deb9f148000f4a1",
+        "transport_map/publication.py": "43b8571a0e311ac57e4c448da6376cf96d279a18b8f6b8f1e6109ed4eec772c8",
         "transport_map/site_builder.py": "bf6da8723e9a84473fa3627f20b881fa626338eb55c63f58e6e6098932f550a4",
         "transport_map/station_access.py": "1910bf2691478d58a8f2a2a1a41dd1365949d74b3a499a8a6ee1f59880a634af",
         "transport_map/station_osm.py": "126b06ed5b766c26cfff3dfb819864ba811c12f0df9955ca4e30b6ff08acbdbf",
@@ -203,7 +205,7 @@
                 "transport_map/vendor.py",
                 "web/routes-data-worker.js"
             ],
-            "sha256": "67d1ac91b503a724797b63fcf2991c7a852cc21255b34ecdfbc45b0ed95dc5b8"
+            "sha256": "97caba7350db942ed7aa43629f4ce8e3953b22df7d79f1c3e2b68fa2945d21cf"
         },
         {
             "path": "docs/rendering.md",
@@ -254,6 +256,7 @@
                 ".github/workflows/deploy.yml",
                 ".github/workflows/test.yml",
                 "tests/Dockerfile.browser",
+                "tests/Dockerfile.fast",
                 "tests/README.md",
                 "tests/audit-compare.py",
                 "tests/benchmark-startup.mjs",
@@ -263,6 +266,7 @@
                 "tests/check-source.py",
                 "tests/client-flow.mjs",
                 "tests/coverage-wave.mjs",
+                "tests/fast.sh",
                 "tests/fixtures/osm-quality.osm",
                 "tests/fixtures/routes.json",
                 "tests/fixtures/walking.json",
@@ -279,7 +283,7 @@
                 "tests/walking-property.mjs",
                 "transport_map/diagnostics.py"
             ],
-            "sha256": "28d75db5862ace78d62cd0bc034ac2ec5fbd859ada57a5c735e672a237f2a683"
+            "sha256": "5c0f9121befb55019e6dbc4797674f6a6e094f12119cace0e3faf375ec80156b"
         },
         {
             "path": "docs/repocontext/components/build-operations.md",
@@ -301,35 +305,35 @@
                 "transport_map/pedestrian.py",
                 "transport_map/transfers.py"
             ],
-            "sha256": "b9c213860cbb72d9b349a071c96a979f2244ded3b3c24393d9fc45957853a171"
+            "sha256": "7ef05589dbd3986105858ec20b441d52729aa3d4c1244846c58d6a24fd3b7fe8"
         },
         {
             "path": "docs/repocontext/INDEX.md",
             "summary": "Task navigation",
             "keywords": [],
             "source_paths": [],
-            "sha256": "855d80c669a399a1d6c53fd0ed78b5bcb0f52e4b22ce0ef0b4200f63af6828b3"
+            "sha256": "60dcb59702e7b0a004855d29c92e1a3fcf7a50de96cb8723dc99922e2fdfee58"
         },
         {
             "path": "docs/repocontext/CONTEXT.md",
             "summary": "Essential development context",
             "keywords": [],
             "source_paths": [],
-            "sha256": "ac36b64b897e04d12d11846df43c703a34f40760bf7c8bd1ea235e01a5a9ec30"
+            "sha256": "d3fa12b6868ab389803dda0cf5c2ff25b17d8f087c4d8a118c29dab012150c78"
         },
         {
             "path": "docs/repocontext/COVERAGE.md",
             "summary": "Semantic review status and gaps",
             "keywords": [],
             "source_paths": [],
-            "sha256": "7573d84b36d00fe291a54f2ca265a90eaca6f1b6cc61f108464e42b0404abf89"
+            "sha256": "52d77f13109cbd2b393d04fb580ac22d77d2832f8b5b5b39d71d1da7c32b7fd1"
         },
         {
             "path": "docs/repocontext/STATE.md",
             "summary": "Documentation checkpoint",
             "keywords": [],
             "source_paths": [],
-            "sha256": "cebeb7807240c6d7186d070f019beba5e41cabcc8064aef5ef432ed4d82e2263"
+            "sha256": "3821ab2f449b3ca2574eb1aaec8e8c64d517f8ca34a30ffea9674e5e1d4f93f2"
         }
     ],
     "coverage_status": "partial",
@@ -390,7 +394,7 @@
                 "web/routes-data-worker.js"
             ],
             "status": "partial",
-            "notes": "Verified stable paths, HTTP import closure, refresh and staging; vendor policy, worker message and edge decode paths reviewed; remaining encoder/decoder bounds pending."
+            "notes": "Verified stable paths, HTTP import closure, refresh and staging; vendor policy, worker message and edge decode paths reviewed; remaining encoder/decoder bounds pending. v0.19.2 staging accepts formatted text; missing files and invalid JSON rejected; no byte integrity guarantee."
         },
         {
             "subsystem": "Routing engine",
@@ -455,6 +459,7 @@
                 ".github/workflows/deploy.yml",
                 ".github/workflows/test.yml",
                 "tests/Dockerfile.browser",
+                "tests/Dockerfile.fast",
                 "tests/README.md",
                 "tests/audit-compare.py",
                 "tests/benchmark-startup.mjs",
@@ -464,6 +469,7 @@
                 "tests/check-source.py",
                 "tests/client-flow.mjs",
                 "tests/coverage-wave.mjs",
+                "tests/fast.sh",
                 "tests/fixtures/osm-quality.osm",
                 "tests/fixtures/routes.json",
                 "tests/fixtures/walking.json",
@@ -480,7 +486,7 @@
                 "tests/walking-property.mjs"
             ],
             "status": "partial",
-            "notes": "Fast suite executed; cache and evidence regressions reviewed. Full browser acceptance and complete fixture audit pending. Production-wave and private access policy regressions executed in 0.18.2. Direct client-flow tests and prior direct-round evidence comparison passed."
+            "notes": "Fast suite executed; cache and evidence regressions reviewed. Full browser acceptance and complete fixture audit pending. Production-wave and private access policy regressions executed in 0.18.2. Direct client-flow tests and prior direct-round evidence comparison passed. v0.19.1 Docker dispatch and CI inspected; inner fast tests and mocked CLI passed; real Docker build unverified."
         },
         {
             "subsystem": "Repository instructions and public docs",
