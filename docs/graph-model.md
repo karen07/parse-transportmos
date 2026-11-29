@@ -156,3 +156,17 @@ name-only choice in that case.
 `station_interchange_hints`: between distinct member stop_areas of a
 stop_area_group, \<=350 m chord; both directions, min duplicate penalty
 max(220,chord+120) m. Stops without a walk_node are eligible. Street attachment is not required. This is a transfer estimate, not street connectivity.
+
+## Compact runtime walking topology
+
+After binary validation and CSR construction, the data Worker may replace the
+CSR rows of bidirectionally traversable degree-two interior nodes by ordered
+chain records. Stops, virtual terminals, directed/unequal arcs, isolated cycles
+and short chains remain explicit. Original vertex and edge IDs, geometry and
+Float32 CSR arc weights are preserved; a chain is not a straight-line edge.
+A compact arc reader exposes the original neighbors in both directions, even
+for a query seeded inside a chain. Walking search can bypass heap operations
+through these interiors; coverage continues to settle each original vertex.
+Reverse adjacency shares chain storage and transposes only the explicit arcs.
+Keep the original CSR if the compact representation is not smaller. The wire
+format does not change; contraction is a runtime topology optimization.

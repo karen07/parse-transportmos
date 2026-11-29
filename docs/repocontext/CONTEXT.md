@@ -2,7 +2,7 @@
 
 ## Identity and constraints
 
-Observed baseline: parse-transportmos 0.19.2, Python OSM compiler and static
+Observed baseline: parse-transportmos 0.21.0, Python OSM compiler and static
 browser application (native JS modules, Leaflet, MapLibre, Canvas). OSM topology
 and estimated speeds/waits, not a timetable or verified public accessibility.
 The network is limited by the MKAD polygon plus configured buffer and walking
@@ -27,7 +27,7 @@ build/site output, downloaded data, caches or test artifacts. Follow
   selection. Forward origin access, reverse destination access, bounded
   RAPTOR with time/walking Pareto labels and boarded/ridden distinction.
   Generation tokens reject cancelled work; commit complete rounds only.
-- [Binary](../binary-format.md): separate core and deferred geometry; typed
+- [Binary](../binary-format.md): TMAPBIN1 binary metadata, separate core and deferred geometry; typed
   arrays, exact quantized weights, explicit terminal indexes and sparse
   estimated transfer provenance. Python projection anchors own trusted route
   geometry. No format migration; incompatible data requires a rebuild.

@@ -114,7 +114,7 @@
         "bootFailed": "ОШИБКА ЗАГРУЗКИ",
         "bootFetching": "ЗАГРУЗКА ДАННЫХ",
         "bootRendering": "ОТРИСОВКА КАРТЫ",
-        "bootParsing": "РАЗБОР JSON",
+        "bootParsing": "ДЕКОДИРОВАНИЕ ДАННЫХ",
         "bootDecompressing": "РАСПАКОВКА",
         "bootGraph": "ПОСТРОЕНИЕ ГРАФА",
         "bootTiles": "ЗАГРУЗКА ТАЙЛОВ",

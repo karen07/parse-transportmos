@@ -114,7 +114,7 @@
         "bootFailed": "BOOT FAILED",
         "bootFetching": "FETCHING DATA",
         "bootRendering": "RENDERING MAP",
-        "bootParsing": "PARSING JSON",
+        "bootParsing": "DECODING DATA",
         "bootDecompressing": "DECOMPRESSING",
         "bootGraph": "BUILDING GRAPH",
         "bootTiles": "LOADING MAP TILES",

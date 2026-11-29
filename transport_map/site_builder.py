@@ -10,6 +10,12 @@ from array import array
 from pathlib import Path
 from urllib.parse import quote
 
+from .binary_codec import (
+    decode_metadata,
+    encode_metadata,
+    encode_signed_varint,
+    encode_unsigned_varint,
+)
 from .common import PROJECT_VERSION
 from .i18n import load_catalogs, publish_catalogs, render_default, wrap_html_lines
 from .vendor import publish_vendor
@@ -22,21 +28,6 @@ WEB_SOURCE_DIR = Path(__file__).resolve().parents[1] / "web"
 # Pack 0.1 m coordinates and edge lengths into 32-bit integers. This
 # changes only the HTML payload; build caches retain the readable graph.
 # A 2.3M-node graph otherwise generates tens of millions of JSON digits.
-def encode_unsigned_varint(output, value):
-    if value < 0 or value >= 2**32:
-        raise ValueError("Walking graph value exceeds unsigned 32-bit range")
-    while value >= 128:
-        output.append((value & 127) | 128)
-        value >>= 7
-    output.append(value)
-
-
-def encode_signed_varint(output, value):
-    if not -(2**31) <= value < 2**31:
-        raise ValueError("Walking graph coordinate/delta exceeds 32 bits")
-    encode_unsigned_varint(output, (value << 1) ^ (value >> 31))
-
-
 def edge_length_predictor(ax, ay, bx, by):
     """Nearest integer chord in decimeters, or zero for huge deltas."""
     dx, dy = bx - ax, by - ay
@@ -189,12 +180,36 @@ def pack_route_geometry_payload(data):
     }
 
 
+def build_boarding_index(stops, routes):
+    """Index valid boarding positions without changing their iteration order."""
+    positions = [{} for _ in stops]
+    for key, route in routes.items():
+        for direction_index, direction in enumerate(route["directions"]):
+            roles = direction.get("stop_roles") or []
+            for pos, stop_index in enumerate(direction["stops"]):
+                role = roles[pos] if pos < len(roles) else ""
+                if (role or "").endswith(("_exit_only", "_no_access")):
+                    continue
+                entries = positions[stop_index].setdefault(key, [])
+                entries.extend((direction_index, pos))
+    result = []
+    for stop, by_route in zip(stops, positions):
+        row = []
+        for route_index, key in enumerate(stop["routes"]):
+            entries = by_route.get(key, [])
+            for i in range(0, len(entries), 2):
+                row.extend((route_index, entries[i], entries[i + 1]))
+        result.append(row)
+    return result
+
+
 def pack_html_payload(data):
     """Strip build-only indexes and encode routes, walking, and transfers."""
     routes, geometries = pack_route_geometry_payload(data)
     trimmed = {
         **data,
         "routes": routes,
+        "boarding_index": build_boarding_index(data["stops"], routes),
         "route_geometries": geometries,
         "walk_transfers": pack_transfers_payload(data["walk_transfers"]),
     }
@@ -203,9 +218,9 @@ def pack_html_payload(data):
     return pack_walking_payload(trimmed)
 
 
-# Envelope: magic, little-endian JSON length, JSON metadata, raw varint streams.
+# Envelope: versioned magic, metadata length, binary metadata, raw varint streams.
 # The metadata records section sizes; the reader rejects missing/trailing bytes.
-BINARY_MAGIC = b"TMAPDATA"
+BINARY_MAGIC = b"TMAPBIN1"
 BINARY_SECTIONS = (
     ("walking", "nodes"),
     ("walking", "edge_a"),
@@ -233,9 +248,7 @@ def encode_binary_payload(packed):
         sections.append([group, key, len(raw)])
         chunks.append(raw)
     metadata["binary_sections"] = sections
-    header = json.dumps(metadata, ensure_ascii=True, separators=(",", ":")).encode(
-        "ascii"
-    )
+    header = encode_metadata(metadata)
     return b"".join((BINARY_MAGIC, struct.pack("<I", len(header)), header, *chunks))
 
 
@@ -391,8 +404,14 @@ def build_html(
                     raise ValueError(
                         "Run a full build to generate current binary resources"
                     )
-                header_size = struct.unpack("<I", stream.read(4))[0]
-                header = json.loads(stream.read(header_size))
+                size_bytes = stream.read(4)
+                if len(size_bytes) != 4:
+                    raise ValueError("Truncated binary resource header")
+                header_size = struct.unpack("<I", size_bytes)[0]
+                header_bytes = stream.read(header_size)
+                if len(header_bytes) != header_size:
+                    raise ValueError("Truncated binary resource metadata")
+                header = decode_metadata(header_bytes)
                 if name == data_filename:
                     if (
                         header.get("walking", {}).get("format")

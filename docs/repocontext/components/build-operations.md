@@ -1,6 +1,6 @@
 # Compiler operation and cache lifecycle
 
-Observed v0.19.2 baseline. CLI contract owner; graph semantics, wire format and
+Observed v0.21.0 baseline. CLI contract owner; graph semantics, wire format and
 validation remain in the linked canonical documents.
 
 ## CLI interface

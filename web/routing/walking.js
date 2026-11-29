@@ -1,26 +1,64 @@
 import { makeCoverageHeap } from './heap.js';
+import { createArcReader, compactWalkingCSR } from './compact-graph.js';
+import { buildWalkingCSR } from './walking-csr.js';
 
-export const WALK_GRID_METERS = 100;
+import { WALK_GRID_METERS, buildWalkGridSteps, hydrateWalkGrid } from './walk-grid.js';
+export { WALK_GRID_METERS } from './walk-grid.js';
 export const WALK_MAX_SNAP_METERS = 100;
 export const WALK_APPROX_SNAP_METERS = 35;
 
-export function transposeCSR({ offsets, to, weight }) {
+export function transposeCSR(graph) {
+    const {
+        offsets,
+        to,
+        weight,
+        nodeMap,
+        chainEdges,
+        edgeAB,
+        edgeLengths,
+        chainNodes,
+        chainWeights,
+    } = graph;
     const reversedOffsets = new Uint32Array(offsets.length);
-    for (const node of to) reversedOffsets[node + 1]++;
+    const count = nodeMap ? nodeMap.length : offsets.length - 1;
+    const rowOf = (node) => (nodeMap ? nodeMap[node] : node);
+    // An explicit arc into an interior has an implicit symmetric reverse.
+    // Keep it in the same endpoint row rather than allocating an interior row.
+    for (let node = 0; node < count; ++node) {
+        const row = rowOf(node);
+        if (row < 0) continue;
+        for (let i = offsets[row]; i < offsets[row + 1]; ++i) {
+            const targetRow = rowOf(to[i]);
+            reversedOffsets[(targetRow < 0 ? row : targetRow) + 1]++;
+        }
+    }
     for (let i = 1; i < reversedOffsets.length; ++i) {
         reversedOffsets[i] += reversedOffsets[i - 1];
     }
     const cursor = reversedOffsets.slice(0, -1);
     const reversedTo = new Uint32Array(to.length);
     const reversedWeight = new Float32Array(weight.length);
-    for (let node = 0; node + 1 < offsets.length; ++node) {
-        for (let i = offsets[node]; i < offsets[node + 1]; ++i) {
-            const index = cursor[to[i]]++;
-            reversedTo[index] = node;
+    for (let node = 0; node < count; ++node) {
+        const row = rowOf(node);
+        if (row < 0) continue;
+        for (let i = offsets[row]; i < offsets[row + 1]; ++i) {
+            const targetRow = rowOf(to[i]);
+            const index = cursor[targetRow < 0 ? row : targetRow]++;
+            reversedTo[index] = targetRow < 0 ? to[i] : node;
             reversedWeight[index] = weight[i];
         }
     }
-    return { offsets: reversedOffsets, to: reversedTo, weight: reversedWeight };
+    return {
+        offsets: reversedOffsets,
+        to: reversedTo,
+        weight: reversedWeight,
+        nodeMap,
+        chainEdges,
+        edgeAB,
+        edgeLengths,
+        chainNodes,
+        chainWeights,
+    };
 }
 
 export function createWalkingRouter(walking, stops) {
@@ -29,12 +67,7 @@ export function createWalkingRouter(walking, stops) {
         edgeAB: walkEdgeAB,
         edgeLengths: walkEdgeLengths,
         edgeDirs: walkEdgeDirs,
-        offsets: walkOffsets,
-        to: walkTo,
-        weight: walkWeight,
     } = walking;
-    const walkNodes = { length: walking.nodeCount };
-    const walkEdges = { length: walking.edgeCount };
     const terminals = new Set(walking.terminalNodes);
     const walkStopAtNode = new Map();
     for (let i = 0; i < stops.length; ++i) {
@@ -43,10 +76,19 @@ export function createWalkingRouter(walking, stops) {
         if (!walkStopAtNode.has(node)) walkStopAtNode.set(node, []);
         walkStopAtNode.get(node).push(i);
     }
-    let walkSegmentGrid = null;
+    let walkSegmentGrid = walking.segmentGrid ? hydrateWalkGrid(walking.segmentGrid) : null;
     let walkSegmentGridIterator = null;
     let reversed = null;
+    function ensureCSR() {
+        if (!walking.offsets) {
+            buildWalkingCSR(walking);
+            const compact = compactWalkingCSR(walking, stops);
+            if (compact) Object.assign(walking, compact);
+        }
+        return walking;
+    }
     function reverseCSR() {
+        ensureCSR();
         if (!reversed) reversed = transposeCSR(walking);
         return reversed;
     }
@@ -60,134 +102,7 @@ export function createWalkingRouter(walking, stops) {
     }
 
     function* buildWalkSegmentGridSteps() {
-        const cellSize = WALK_GRID_METERS * 10;
-        const cellX = new Int32Array(walkNodes.length);
-        const cellY = new Int32Array(walkNodes.length);
-        let minX = Infinity,
-            minY = Infinity,
-            maxX = -Infinity,
-            maxY = -Infinity;
-        for (let i = 0; i < walkNodes.length; ++i) {
-            const x = Math.floor(walkNodeXY[2 * i] / cellSize);
-            const y = Math.floor(walkNodeXY[2 * i + 1] / cellSize);
-            cellX[i] = x;
-            cellY[i] = y;
-            minX = Math.min(minX, x);
-            minY = Math.min(minY, y);
-            maxX = Math.max(maxX, x);
-            maxY = Math.max(maxY, y);
-            if ((i & 4095) === 0) yield;
-        }
-        const width = maxX - minX + 1;
-        const height = maxY - minY + 1;
-        const dense = width > 0 && height > 0 && width * height <= 4000000;
-        const offsets = dense ? new Uint32Array(width * height + 1) : null;
-        const sparse = dense ? null : new Map();
-        function* scan(fill, edges, cursor) {
-            for (let i = 0; i < walkEdges.length; ++i) {
-                if ((i & 1023) === 0) yield;
-                const direction = walkEdgeDirs[i];
-                if (direction === 5 || direction >= 10) continue;
-                const a = walkEdgeAB[2 * i],
-                    b = walkEdgeAB[2 * i + 1];
-                // Valid terminal connectors have flags >= 11, already excluded.
-                const ax = cellX[a],
-                    ay = cellY[a],
-                    bx = cellX[b],
-                    by = cellY[b];
-                const x0 = Math.min(ax, bx),
-                    x1 = Math.max(ax, bx);
-                const y0 = Math.min(ay, by),
-                    y1 = Math.max(ay, by);
-                if (dense && x0 === x1 && y0 === y1) {
-                    const cell = (y0 - minY) * width + x0 - minX;
-                    if (fill) edges[cursor[cell]++] = i;
-                    else offsets[cell + 1]++;
-                    continue;
-                }
-                if ((x1 - x0 + 1) * (y1 - y0 + 1) > 10000) {
-                    // Long diagonal segments must not vanish from snapping/painting.
-                    const startX = walkNodeXY[2 * a],
-                        startY = walkNodeXY[2 * a + 1];
-                    const dx = walkNodeXY[2 * b] - startX,
-                        dy = walkNodeXY[2 * b + 1] - startY;
-                    const pieces = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / cellSize);
-                    const cells = new Set();
-                    for (let part = 0; part < pieces; ++part) {
-                        const px = startX + (dx * part) / pieces;
-                        const py = startY + (dy * part) / pieces;
-                        const qx = startX + (dx * (part + 1)) / pieces;
-                        const qy = startY + (dy * (part + 1)) / pieces;
-                        for (
-                            let y = Math.floor(Math.min(py, qy) / cellSize);
-                            y <= Math.floor(Math.max(py, qy) / cellSize);
-                            ++y
-                        ) {
-                            for (
-                                let x = Math.floor(Math.min(px, qx) / cellSize);
-                                x <= Math.floor(Math.max(px, qx) / cellSize);
-                                ++x
-                            ) {
-                                const key = dense ? (y - minY) * width + x - minX : x + ':' + y;
-                                cells.add(key);
-                            }
-                        }
-                        if ((part & 1023) === 0) yield;
-                    }
-                    for (const cell of cells) {
-                        if (dense) {
-                            if (fill) edges[cursor[cell]++] = i;
-                            else offsets[cell + 1]++;
-                        } else {
-                            let entries = sparse.get(cell);
-                            if (!entries) sparse.set(cell, (entries = []));
-                            entries.push(i);
-                        }
-                    }
-                    continue;
-                }
-                for (let y = y0; y <= y1; ++y) {
-                    for (let x = x0; x <= x1; ++x) {
-                        if (dense) {
-                            const cell = (y - minY) * width + x - minX;
-                            if (fill) edges[cursor[cell]++] = i;
-                            else offsets[cell + 1]++;
-                        } else {
-                            const key = x + ':' + y;
-                            let entries = sparse.get(key);
-                            if (!entries) sparse.set(key, (entries = []));
-                            entries.push(i);
-                        }
-                    }
-                }
-            }
-        }
-        yield* scan(false);
-        let edges = null;
-        if (dense) {
-            for (let i = 1; i < offsets.length; ++i) {
-                offsets[i] += offsets[i - 1];
-                if ((i & 16383) === 0) yield;
-            }
-            edges = new Uint32Array(offsets[offsets.length - 1]);
-            yield* scan(true, edges, offsets.slice(0, -1));
-        }
-        walkSegmentGrid = {
-            minX,
-            minY,
-            maxX,
-            maxY,
-            dense,
-            sparse,
-            bytes: dense ? offsets.byteLength + edges.byteLength : null,
-            get(x, y) {
-                if (x < minX || x > maxX || y < minY || y > maxY) return null;
-                if (!dense) return sparse.get(x + ':' + y);
-                const cell = (y - minY) * width + x - minX;
-                if (offsets[cell] === offsets[cell + 1]) return null;
-                return edges.subarray(offsets[cell], offsets[cell + 1]);
-            },
-        };
+        if (!walkSegmentGrid) walkSegmentGrid = hydrateWalkGrid(yield* buildWalkGridSteps(walking));
         walkSegmentGridIterator = null;
         return true;
     }
@@ -251,7 +166,12 @@ export function createWalkingRouter(walking, stops) {
     }
 
     function* walkDijkstraSteps(seeds, limit, savePrevious = false, reverse = false) {
-        const { offsets, to, weight } = reverse ? reverseCSR() : walking;
+        const {
+            start,
+            end,
+            target,
+            cost: arcCost,
+        } = createArcReader(reverse ? reverseCSR() : ensureCSR());
         const sourceTerminals = new Set(
             seeds.filter(([node]) => terminals.has(node)).map(([node]) => node),
         );
@@ -279,16 +199,44 @@ export function createWalkingRouter(walking, stops) {
                 }
             }
             if (terminals.has(node) && !sourceTerminals.has(node)) continue;
-            for (let i = offsets[node]; i < offsets[node + 1]; ++i) {
-                const next = to[i];
-                const nextDistance = d + weight[i];
-                if (nextDistance > limit + 0.00001) continue;
-                if (nextDistance >= (distance.get(next) ?? Infinity) - 0.00001) {
-                    continue;
+            for (let i = start(node); i < end(node); ++i) {
+                let parent = node;
+                let arc = i;
+                let cost = d;
+                // Follow a linear chain without heap operations. Keep original
+                // distances/predecessors for partial-edge queries and geometry.
+                while (true) {
+                    const next = target(arc);
+                    const nextDistance = cost + arcCost(arc);
+                    if (
+                        nextDistance > limit + 0.00001 ||
+                        nextDistance >= (distance.get(next) ?? Infinity) - 0.00001
+                    )
+                        break;
+                    distance.set(next, nextDistance);
+                    if (previous) previous.set(next, parent);
+                    const first = start(next);
+                    const last = end(next);
+                    const linear =
+                        last - first === 2 &&
+                        !terminals.has(next) &&
+                        !walkStopAtNode.has(next) &&
+                        nextDistance <= limit;
+                    let continuation = null;
+                    if (linear && target(first) === parent && target(first + 1) !== parent) {
+                        continuation = first + 1;
+                    } else if (linear && target(first + 1) === parent && target(first) !== parent) {
+                        continuation = first;
+                    }
+                    if (continuation === null) {
+                        heap.push(nextDistance, next);
+                        break;
+                    }
+                    parent = next;
+                    cost = nextDistance;
+                    arc = continuation;
+                    if ((++settled & 127) === 0) yield;
                 }
-                distance.set(next, nextDistance);
-                if (previous) previous.set(next, node);
-                heap.push(nextDistance, next);
             }
             if ((++settled & 127) === 0) yield;
         }
@@ -335,7 +283,7 @@ export function createWalkingRouter(walking, stops) {
         return d;
     }
 
-    function walkPolylineXY(a, b, walkRadius, startNode = null, endNode = null) {
+    function prepareWalkPolyline(a, b, walkRadius, startNode = null, endNode = null) {
         const start = startNode === null ? snapWalkXY(a[0], a[1]) : { node: startNode };
         const end = endNode === null ? snapWalkXY(b[0], b[1]) : { node: endNode };
         if (!start || !end) return null;
@@ -350,10 +298,9 @@ export function createWalkingRouter(walking, stops) {
                     pb = walkNodeAt(edge[1]);
                 const from = [pa[0] + (pb[0] - pa[0]) * start.t, pa[1] + (pb[1] - pa[1]) * start.t];
                 const to = [pa[0] + (pb[0] - pa[0]) * end.t, pa[1] + (pb[1] - pa[1]) * end.t];
-                return [a, from, to, b];
+                return { direct: [a, from, to, b] };
             }
         }
-        const results = walkDijkstra(walkSeeds(start), walkRadius, true);
         const edge = end.node === undefined ? walkEdgeAt(end.edgeIndex) : null;
         const candidates =
             end.node !== undefined
@@ -366,6 +313,11 @@ export function createWalkingRouter(walking, stops) {
                           ? [[edge[1], (1 - end.t) * edge[2] + end.offset]]
                           : []),
                   ];
+        return { a, b, start, end, seeds: walkSeeds(start), candidates, walkRadius };
+    }
+    function walkPath(seeds, candidates, walkRadius) {
+        const results = walkDijkstra(seeds, walkRadius, true);
+        const sequence = [];
         let target = -1;
         let best = Infinity;
         for (const [node, extra] of candidates) {
@@ -376,30 +328,44 @@ export function createWalkingRouter(walking, stops) {
             }
         }
         if (target < 0 || best > walkRadius + 0.00001) return null;
+        const seen = new Set();
+        while (target !== -1 && !seen.has(target)) {
+            seen.add(target);
+            sequence.push(target);
+            target = results.previous.get(target) ?? -1;
+        }
+        return sequence.reverse();
+    }
+    function finishWalkPolyline(request, path) {
+        if (!request) return null;
+        if (request.direct) return request.direct;
+        if (!path) return null;
+        const { a, b, start, end } = request;
         function anchorXY(anchor) {
             const edge = walkEdgeAt(anchor.edgeIndex);
             const a = walkNodeAt(edge[0]),
                 b = walkNodeAt(edge[1]);
             return [a[0] + (b[0] - a[0]) * anchor.t, a[1] + (b[1] - a[1]) * anchor.t];
         }
-        const sequence = [b];
-        if (end.edgeIndex !== undefined) sequence.push(anchorXY(end));
-        const seen = new Set();
-        while (target !== -1 && !seen.has(target)) {
-            seen.add(target);
-            sequence.push(walkNodeAt(target));
-            target = results.previous.get(target) ?? -1;
-        }
-        if (start.edgeIndex !== undefined) sequence.push(anchorXY(start));
-        sequence.push(a);
-        sequence.reverse();
-        return sequence;
+        return [
+            a,
+            ...(start.edgeIndex !== undefined ? [anchorXY(start)] : []),
+            ...path.map(walkNodeAt),
+            ...(end.edgeIndex !== undefined ? [anchorXY(end)] : []),
+            b,
+        ];
+    }
+    function walkPolylineXY(a, b, radius, startNode = null, endNode = null) {
+        const request = prepareWalkPolyline(a, b, radius, startNode, endNode);
+        if (!request || request.direct) return request?.direct || null;
+        return finishWalkPolyline(request, walkPath(request.seeds, request.candidates, radius));
     }
     function gridSteps() {
         if (!walkSegmentGridIterator) walkSegmentGridIterator = buildWalkSegmentGridSteps();
         return walkSegmentGridIterator;
     }
     return {
+        ensureCSR,
         walkNodeAt,
         walkEdgeAt,
         snapWalkXY,
@@ -408,6 +374,9 @@ export function createWalkingRouter(walking, stops) {
         walkDijkstra,
         walkDistanceToAnchor,
         walkPolylineXY,
+        prepareWalkPolyline,
+        finishWalkPolyline,
+        walkPath,
         gridSteps,
         getGrid: () => walkSegmentGrid,
         terminals,

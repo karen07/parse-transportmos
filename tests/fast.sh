@@ -12,9 +12,11 @@ done
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 node --experimental-default-type=module tests/model.mjs
 node --experimental-default-type=module tests/walking-property.mjs
+node --experimental-default-type=module tests/compact-graph.mjs
 node --experimental-default-type=module tests/coverage-wave.mjs
 node --experimental-default-type=module tests/client-flow.mjs
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 python3 tests/build-fixture.py "$work" --offline
 node --experimental-default-type=module tests/validate-site.cjs "$work/site"
+node --experimental-default-type=module tests/engine-worker.mjs "$work/site"

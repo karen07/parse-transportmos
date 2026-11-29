@@ -2,11 +2,45 @@
 
 ## Envelope
 
-`TMAPDATA` (8 ASCII bytes), unsigned uint32 little-endian JSON header length,
-UTF-8 JSON metadata, then raw binary sections in `binary_sections` order. Each
-section descriptor gives group name, field name and byte length. The entire
-resource is gzip compressed. Reject missing, unknown or trailing sections as
-specified by the decoder. There is no legacy JSON/Base64 reader or migration.
+`TMAPBIN1` (8 ASCII bytes, wire version 1), unsigned uint32 little-endian
+metadata length, binary metadata, then raw binary sections in `binary_sections`
+order. Each descriptor gives group name, field name and byte length. The whole
+resource is gzip compressed. Core and deferred geometry share this envelope;
+walking and transfer streams remain specialized rather than forcing one graph
+representation on both. There is no legacy reader or migration.
+
+### Metadata codec
+
+The metadata starts with a varint string count and then each string as varint
+UTF-8 byte length followed by its bytes. Strings are unique and ordered by
+frequency (descending), then lexicographically by Unicode code point. All map
+keys and string values refer to zero-based dictionary indexes. One tagged root
+map follows. Tags are one byte; `u` means unsigned uint32 varint and `s` means
+ZigZag int32 varint. Lengths and counts are `u`.
+
+| Tag | Value encoding |
+| --- | --- |
+| 0, 1, 2 | null, false, true |
+| 3, 4 | u, s |
+| 5 | IEEE 754 finite float64, little-endian |
+| 6 | string index u |
+| 7 | count, then tagged values |
+| 8 | count, then (key index u, tagged value) pairs |
+| 9 | count, then u values (integer array) |
+| 10 | count, then string indexes u |
+| 11 | count, one-byte exponent 1..7, then s values divided by 10^exponent |
+| 12 | one-byte exponent 1..7, then s divided by 10^exponent |
+
+Decimal encoding is allowed only when decoding reproduces the original numeric
+value exactly; otherwise use float64. Integers must be JS-safe. No stop IDs,
+route roles, access flags or provenance are removed by the codec. The existing
+zero-based stop indexes are shared by route directions and transfer CSR rows;
+walking node indexes remain a separate namespace. Map and array order is
+preserved (subject to JavaScript property enumeration). Decode rejects invalid
+UTF-8, dictionary references, duplicate keys, tags, lengths, non-finite numbers,
+metadata nesting beyond 64 levels and trailing bytes. The section directory
+must contain exactly the expected streams for the resource kind. Asset refresh
+rejects old wire versions; full build is required.
 
 | Format | Contents |
 | --- | --- |
@@ -40,6 +74,11 @@ flags, terminal indexes, stream lengths and transfer counts. The forward CSR
 uses uint32 offsets/targets and float32 weights; edge lengths and transfer
 weights use float64. Source metadata is stripped from browser payload where
 it is only needed for the audit.
+
+The optional `boarding_index` is a per-stop flat list of triples: index into
+`stop.routes`, direction index within that route, and stop position. It preserves
+route/direction/position order and excludes exit-only and no-access roles. Old
+TMAPBIN1 resources without the index remain usable for an asset-only refresh.
 
 ## Publication
 
@@ -82,3 +121,10 @@ Geometry errors retain the stop-chain fallback. The single-flight loader in
 cooldown, not continuously. Successful loading invalidates cached paint
 geometry. Network validation rejects invalid counts, out-of-range varints,
 coordinates, stop references, terminal connectors and route edge metadata.
+
+The data Worker also builds the pedestrian spatial grid during startup and
+transfers its dense CSR buffers with the graph. Import or grid construction
+failures leave the existing cooperative UI-thread grid builder available.
+The Worker persists for walking, RAPTOR and coverage queries, keeping compact
+query topology while transferring original geometry to the UI. Wire bytes
+remain compatible; the compact topology is derived at startup.

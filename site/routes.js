@@ -20,6 +20,21 @@ import { createRaptorEngine } from './routing/raptor.js';
 import { createReachabilitySearch } from './routing/reachability.js';
 import { createContinuationPolicy } from './routing/continuations.js';
 import { createTravelMetrics, MODE_DISTANCE_FACTORS } from './routing/metrics.js';
+import { createEngineClient } from './routing/engine-client.js';
+import {
+    MODE_SPEEDS,
+    MODE_BOARDING_WAITS,
+    BUS_SPEED_M_PER_MIN,
+    STOP_DELAY_MIN,
+    BOARDING_WAIT_MIN,
+    WALK_PREFERENCE_EXTRA,
+    MAX_EVIDENCE_PER_PATH,
+    RAPTOR_ROUNDS,
+    MAX_RAPTOR_ONBOARD_LABELS,
+    MAX_RAPTOR_TRANSFER_LABELS_PER_ROUTE,
+    MAX_RAPTOR_TRANSFER_LABELS_PER_STOP,
+    REACHABILITY_CACHE_LIMIT,
+} from './routing/settings.js';
 
 let transportConfig = null;
 
@@ -127,40 +142,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
     console.info('[map] BOOT data decoded', Math.round(performance.now() - bootStarted), 'ms');
 
     const WALK_SPEED_M_PER_MIN = transportConfig.walk_speed;
-    const BUS_SPEED_M_PER_MIN = 320.0;
-    const TRAM_SPEED_M_PER_MIN = 300.0;
-    const TROLLEYBUS_SPEED_M_PER_MIN = 280.0;
-    const METRO_SPEED_M_PER_MIN = 630.0;
-    const MCC_SPEED_M_PER_MIN = 780.0;
-    const MCD_SPEED_M_PER_MIN = 900.0;
-    const TRAIN_SPEED_M_PER_MIN = 850.0;
-    const STOP_DELAY_MIN = 0.35;
-    const BOARDING_WAIT_MIN = 4.0;
-    const MODE_SPEEDS = {
-        bus: BUS_SPEED_M_PER_MIN,
-        tram: TRAM_SPEED_M_PER_MIN,
-        trolleybus: TROLLEYBUS_SPEED_M_PER_MIN,
-        metro: METRO_SPEED_M_PER_MIN,
-        mcc: MCC_SPEED_M_PER_MIN,
-        mcd: MCD_SPEED_M_PER_MIN,
-        train: TRAIN_SPEED_M_PER_MIN,
-    };
-    const MODE_BOARDING_WAITS = {
-        bus: 4.0,
-        tram: 4.0,
-        trolleybus: 4.0,
-        metro: 2.5,
-        mcc: 4.0,
-        mcd: 5.0,
-        train: 8.0,
-    };
-    const WALK_PREFERENCE_EXTRA = 0.8;
-    const MAX_EVIDENCE_PER_PATH = 4;
     const MAX_TRIP_ALTERNATIVES = 8;
-    const RAPTOR_ROUNDS = 3;
-    const MAX_RAPTOR_ONBOARD_LABELS = 6;
-    const MAX_RAPTOR_TRANSFER_LABELS_PER_ROUTE = 4;
-    const MAX_RAPTOR_TRANSFER_LABELS_PER_STOP = 24;
     const REASONABLE_TIME_FACTOR = 1.5;
     const REASONABLE_TIME_EXTRA_MIN = 10.0;
     const GRID_SIZE = transportConfig.grid_size;
@@ -172,6 +154,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
 
     const stops = data.stops;
     const routes = data.routes;
+    const engineClient = createEngineClient(data.engineWorker, routes);
     // Geometry is not needed by RAPTOR or the walking wave. Fetch once when
     // a visible route, focused route, or destination itinerary needs it.
     const geometryLoader = createDeferredGeometry({
@@ -351,6 +334,8 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
             stopCount: displayedStopIndexes.size,
             visibleStopCount: visibleStopIndexes.size,
             canvasBytesEstimate: canvasAllocation(),
+            engineWorker: engineClient.available,
+            contraction: walking.contraction || null,
             walkingIndex: walkingRouter.getGrid()
                 ? {
                       type: walkingRouter.getGrid().dense ? 'csr' : 'sparse',
@@ -596,7 +581,6 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
     const routeEdgeMetricsCache = new Map();
     const reachabilitySearchCache = new Map();
     const itineraryCache = new Map();
-    const REACHABILITY_CACHE_LIMIT = 4;
     const ITINERARY_CACHE_LIMIT = 16;
     const WALK_POINT_CACHE_LIMIT = 12;
 
@@ -908,9 +892,6 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         throw new Error('Missing precomputed walking transfer graph');
     }
     // CSR adjacency avoids millions of per-node JavaScript arrays.
-    if (!walking.offsets || !walking.to || !walking.weight) {
-        throw new Error('Missing pedestrian CSR from worker');
-    }
     const walkingRouter = createWalkingRouter(walking, stops);
     const {
         walkNodeAt,
@@ -933,8 +914,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         stopChainGeometry,
     } = routeGeometry;
 
-    // All walking searches use the existing CSR arrays in this thread.
-    // Bounded generator steps let the browser render between expensive searches.
+    // Local generators are a fallback for unavailable workers and diagnostics.
     const walkingStats = { queries: 0, cpuMs: 0, yields: 0, yieldMs: 0 };
     const WALK_SLICE_MS = 6;
 
@@ -960,9 +940,15 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         return null;
     }
 
-    async function warmWalkingPoint(point, token) {
+    async function warmWalkingPoint(point, token, reverse = false) {
         const xy = project(point.lon, point.lat);
-        const key = xy[0].toFixed(1) + ':' + xy[1].toFixed(1) + ':' + walkRadius;
+        const key =
+            xy[0].toFixed(1) +
+            ':' +
+            xy[1].toFixed(1) +
+            ':' +
+            walkRadius +
+            (reverse ? ':reverse' : '');
         if (cacheGetRecent(walkPointCache, key)) return true;
         if (!(await warmWalkSegmentGrid(token)) || token !== renderGeneration) return false;
         const anchor = snapWalkXY(xy[0], xy[1]);
@@ -979,11 +965,31 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
             );
             return true;
         }
-        const result = await drainWalkingSteps(
-            walkDijkstraSteps(walkSeeds(anchor), walkRadius),
-            token,
-            true,
-        );
+        let result;
+        const seeds = walkSeeds(anchor, reverse);
+        if (engineClient.available) {
+            try {
+                walkingStats.queries++;
+                result = await engineClient.request(
+                    'engine-walk',
+                    {
+                        seeds,
+                        limit: walkRadius,
+                        reverse,
+                    },
+                    token,
+                );
+            } catch (error) {
+                engineClient.disable(error);
+            }
+        }
+        if (!result && token === renderGeneration && !engineClient.available) {
+            result = await drainWalkingSteps(
+                walkDijkstraSteps(seeds, walkRadius, false, reverse),
+                token,
+                true,
+            );
+        }
         if (!result || token !== renderGeneration) return false;
         cacheSetBounded(walkPointCache, key, { anchor, ...result }, WALK_POINT_CACHE_LIMIT);
         return true;
@@ -1572,6 +1578,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         map,
         leaflet: L,
         graph: walking,
+        useGPU: new URL(location.href).searchParams.get('coverage-gpu') !== '0',
         getGrid: () => walkingRouter.getGrid(),
         project,
         originLon: ORIGIN_LON,
@@ -1608,21 +1615,67 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
             }
         },
     });
-    const coverageEngine = createCoverageEngine(
-        walking,
-        walkingTerminals,
-        walkSeeds,
-        eventLoopYield,
-    );
+    let localCoverageEngine = null;
+    function getLocalCoverageEngine() {
+        return (localCoverageEngine ??= createCoverageEngine(
+            walkingRouter.ensureCSR(),
+            walkingTerminals,
+            walkSeeds,
+            eventLoopYield,
+        ));
+    }
 
     function startProgressiveCoverage(token, anchor) {
         const radius = Math.min(walkRadius, maxTravelMinutes * WALK_SPEED_M_PER_MIN);
-        const wave = coverageEngine.start({
+        const remote = engineClient.available;
+        const start = remote ? engineClient.startWave : getLocalCoverageEngine().start;
+        let interval = null;
+        if (anchor?.edgeIndex !== undefined && radius > anchor.offset) {
+            const id = anchor.edgeIndex;
+            const [, , length, direction] = walkEdgeAt(id);
+            if (length > 0) {
+                const span = (radius - anchor.offset) / length;
+                interval = {
+                    id,
+                    from: direction === 2 ? anchor.t : Math.max(0, anchor.t - span),
+                    to: direction === 3 ? anchor.t : Math.min(1, anchor.t + span),
+                };
+            }
+        }
+        const wave = start({
             anchor,
             originRadius: radius,
+            originInfo: remote ? { interval, seeds: anchor ? walkSeeds(anchor) : [] } : undefined,
             token,
             isCurrent: () => token === renderGeneration,
-            onTier: () => coverageRenderer.tierReady(),
+            onTier: (tier) => {
+                if (remote && tier === 3) {
+                    const state = wave.state;
+                    const bits = state.settled[tier];
+                    const include = (node) => {
+                        const [x, y] = walkNodeAt(node).map((value) => Math.floor(value / 100));
+                        const box = state.originBounds;
+                        if (!box) state.originBounds = [x, y, x, y];
+                        else {
+                            box[0] = Math.min(box[0], x);
+                            box[1] = Math.min(box[1], y);
+                            box[2] = Math.max(box[2], x);
+                            box[3] = Math.max(box[3], y);
+                        }
+                    };
+                    if (state.originInterval) {
+                        const [a, b] = walkEdgeAt(state.originInterval.id);
+                        include(a);
+                        include(b);
+                    }
+                    for (let i = 0; i < bits.length; i++) {
+                        if (bits[i])
+                            for (let bit = 0; bit < 8; bit++)
+                                if (bits[i] & (1 << bit)) include(i * 8 + bit);
+                    }
+                }
+                coverageRenderer.tierReady();
+            },
             onIdle() {
                 profilePhaseEnd('Walking coverage wave', 'settled: ' + wave.stats().settled);
                 checkRenderIdle();
@@ -1630,6 +1683,10 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
             onError(error) {
                 console.error('[map] COVERAGE FAILED', error);
                 profileAbort('error: ' + error.message);
+                if (remote && token === renderGeneration) {
+                    engineClient.disable(error);
+                    scheduleRender();
+                }
             },
         });
         coverageRenderer.setResult(wave.state);
@@ -1997,16 +2054,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
     }
 
     function pointToPointDistanceMeters(a, b) {
-        let context = walkContextForPoint(a);
-        if (context.anchor && !context.distance.size) {
-            const xy = project(a.lon, a.lat);
-            const key = xy[0].toFixed(1) + ':' + xy[1].toFixed(1) + ':' + walkRadius;
-            context = {
-                anchor: context.anchor,
-                ...walkDijkstra(walkSeeds(context.anchor), walkRadius),
-            };
-            cacheSetBounded(walkPointCache, key, context, WALK_POINT_CACHE_LIMIT);
-        }
+        const context = walkContextForPoint(a);
         const coords = project(b.lon, b.lat);
         const anchor = snapWalkXY(coords[0], coords[1]);
         return walkDistanceToAnchor(context, anchor);
@@ -2395,16 +2443,41 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         const endNode = toStop === null ? null : stops[toStop]?.walk_node;
         if (startNode === undefined || endNode === undefined || startNode < 0 || endNode < 0)
             return;
-        const xy = walkPolylineXY(start, end, walkRadius, startNode, endNode);
-        if (!xy) return;
-        L.polyline(xy.map(walkXYToLatLng), {
-            color: transportBootTheme.dark ? '#c3cbd6' : '#555',
-            weight: 3,
-            opacity: 0.85,
-            dashArray: '5 7',
-            interactive: false,
-            pane: 'tripWalkPane',
-        }).addTo(tripWalkLayer);
+        const token = renderGeneration,
+            serial = tripRenderSerial;
+        const radius = walkRadius;
+        const current = () => token === renderGeneration && serial === tripRenderSerial;
+        const draw = (xy) => {
+            if (!xy || !current()) return;
+            L.polyline(xy.map(walkXYToLatLng), {
+                color: transportBootTheme.dark ? '#c3cbd6' : '#555',
+                weight: 3,
+                opacity: 0.85,
+                dashArray: '5 7',
+                interactive: false,
+                pane: 'tripWalkPane',
+            }).addTo(tripWalkLayer);
+        };
+        if (engineClient.available) {
+            const request = walkingRouter.prepareWalkPolyline(
+                start,
+                end,
+                radius,
+                startNode,
+                endNode,
+            );
+            if (!request || request.direct) {
+                draw(request?.direct);
+                return;
+            }
+            void engineClient
+                .request('engine-path', [request.seeds, request.candidates, radius], token)
+                .then((path) => draw(walkingRouter.finishWalkPolyline(request, path)))
+                .catch((error) => {
+                    engineClient.disable(error);
+                    if (current()) draw(walkPolylineXY(start, end, radius, startNode, endNode));
+                });
+        } else draw(walkPolylineXY(start, end, radius, startNode, endNode));
     }
 
     function drawTripMarker(stopIndex, label, color) {
@@ -2569,7 +2642,37 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         );
     }
 
+    let tripRenderSerial = 0;
     function renderTrip(point) {
+        const serial = ++tripRenderSerial;
+        const token = renderGeneration;
+        void prepareTrip(point, token, serial).catch((error) => {
+            if (token === renderGeneration && serial === tripRenderSerial)
+                console.error('[map] Trip rendering failed', error);
+        });
+    }
+    async function prepareTrip(point, token, serial) {
+        const current = () =>
+            token === renderGeneration && serial === tripRenderSerial && targetPoint === point;
+        if (!selectedPoint || !point || !current()) return;
+        engineClient.begin(token);
+        if (geometryLoader.needsLoad()) {
+            clearResult();
+            await ensureRouteGeometry();
+            if (!current()) return;
+        }
+        if (engineClient.available) {
+            if (!(await warmWalkingPoint(selectedPoint, token)) || !current()) return;
+            if (
+                point.stopIndex === undefined &&
+                (!(await warmWalkingPoint(point, token, true)) || !current())
+            )
+                return;
+            if (!(await ensureReachabilitySearchAsync(token)) || !current()) return;
+        }
+        if (current()) renderTripReady(point);
+    }
+    function renderTripReady(point) {
         if (geometryLoader.needsLoad()) {
             clearResult();
             const token = renderGeneration;
@@ -2837,6 +2940,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         // A pending reachability run must not paint over a destination trip.
         profileAbort('new destination');
         ++renderGeneration;
+        engineClient.begin(renderGeneration);
         if (renderFrame !== null) cancelAnimationFrame(renderFrame);
         renderFrame = null;
         setTiming(() => TEXT.ready);
@@ -3064,6 +3168,20 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
 
         const result = [];
         const stop = stops[stopIndex];
+        const indexed = data.boarding_index?.[stopIndex];
+        if (indexed) {
+            for (let i = 0; i < indexed.length; i += 3) {
+                const routeKey = stop.routes[indexed[i]];
+                if (!isRouteEnabled(routeKey)) continue;
+                result.push({
+                    routeKey,
+                    direction: routes[routeKey].directions[indexed[i + 1]],
+                    boardPos: indexed[i + 2],
+                });
+            }
+            boardingOptionsCache.set(stopIndex, result);
+            return result;
+        }
 
         for (const routeKey of stop.routes) {
             const route = routes[routeKey];
@@ -3216,6 +3334,38 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
     }
 
     async function ensureReachabilitySearchAsync(token, onEvidence, onRideEdge, onRoundDone) {
+        const key = reachabilitySearchKey();
+        const cached = reachabilitySearchCache.get(key);
+        if (engineClient.available && (!cached || cached.builtRounds < maxTransfers + 1)) {
+            profilePhaseStart('Walking from start point');
+            if (!(await warmWalkingPoint(selectedPoint, token)) || token !== renderGeneration)
+                return false;
+            profilePhaseEnd('Walking from start point');
+            if (engineClient.available) {
+                try {
+                    const result = await engineClient.search(
+                        {
+                            key,
+                            required: maxTransfers + 1,
+                            modes: Array.from(enabledModes),
+                            maxTravelMinutes,
+                            walkRadius,
+                            nearbyStops: nearbyForSelection(),
+                            distances: walkContextForPoint(selectedPoint).stopsReached,
+                            progress: Boolean(onEvidence || onRideEdge || onRoundDone),
+                        },
+                        token,
+                        { onEvidence, onRideEdge, onRoundDone },
+                    );
+                    if (!result || token !== renderGeneration) return false;
+                    cacheSetBounded(reachabilitySearchCache, key, result, REACHABILITY_CACHE_LIMIT);
+                    return true;
+                } catch (error) {
+                    engineClient.disable(error);
+                    if (token !== renderGeneration) return false;
+                }
+            }
+        }
         const result = await reachability.run(reachabilitySearchKey(), maxTransfers + 1, {
             isCurrent: () => token === renderGeneration,
             yieldTask: eventLoopYield,
@@ -3746,6 +3896,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         profileAbort('new settings or point');
         updateControls();
         const token = ++renderGeneration;
+        engineClient.begin(token);
         if (renderFrame !== null) cancelAnimationFrame(renderFrame);
         if (!selectedPoint) return;
         if (!targetPoint) profileBegin(token);
@@ -3978,6 +4129,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         profileAbort('Reset');
         setTiming(() => TEXT.ready);
         ++renderGeneration;
+        engineClient.begin(renderGeneration);
         if (renderFrame !== null) cancelAnimationFrame(renderFrame);
         renderFrame = null;
         cancelPendingMapClick();
@@ -3992,7 +4144,8 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         itineraryCache.clear();
         setTargetPickMode(false);
         clearResult();
-        coverageEngine.release();
+        localCoverageEngine?.release();
+        engineClient.begin(renderGeneration, true);
         analysisSummary.hidden = true;
         tripPanel.hidden = true;
         tripAlternatives.replaceChildren();

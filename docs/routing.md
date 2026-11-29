@@ -131,3 +131,28 @@ walking cache and replays evidence to the UI; both drivers use identical round
 commit and transfer expansion rules. The app supplies profiling hooks; the
 controller does not access DOM. `tests/raptor-driver.mjs` checks complete
 evidence against the original direct round loop for all differential cases.
+
+## Linear walking chains
+
+A walking query may relax a nonterminal, non-stop degree-two vertex directly
+instead of queueing it when exactly one outgoing arc returns to the preceding
+vertex and the other advances along the chain. Preserve every original vertex
+label and predecessor, the original arc weights, and all bounds. Branches,
+terminals and stop attachments remain heap events. This heap shortcut preserves original vertex labels. Compact topology also
+removes explicit CSR rows for eligible symmetric degree-two chain interiors;
+chain records reconstruct the original directed arcs and weights. Stop and
+terminal nodes, cycles and unsupported directional chains remain explicit.
+Coverage still labels original vertices. This is runtime topology compression,
+not a smaller serialized graph or a contracted-hierarchy search.
+
+## Persistent engine Worker
+
+The data Worker can stay alive after loading. Interactive origin/reverse walking
+queries, transit rounds, and walking coverage tiers run there. It returns
+completed round evidence and batched progressive events; direction references
+are resolved to the presentation's own objects before drawing. Completed
+coverage buffers transfer ownership to the presentation. Generation changes
+cancel older work and stale messages cannot paint. A synchronous local router
+is a fallback for failed Worker setup or explicit diagnostic use; its CSR is
+allocated only on demand. The renderer retains original geometry, not a
+second routing CSR during the normal interactive path.

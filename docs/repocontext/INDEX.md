@@ -1,6 +1,6 @@
 # RepoContext index
 
-Project: parse-transportmos, v0.19.2. Static Moscow transport reachability map.
+Project: parse-transportmos, v0.21.0. Static Moscow transport reachability map.
 Read [CONTEXT](CONTEXT.md) and [agent rules](../../AGENTS.md) first. The existing
 technical contracts remain authoritative; this index is a retrieval layer.
 

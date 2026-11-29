@@ -1,17 +1,29 @@
+import { bitset, hasBit, setBit } from './bitset.js';
+import { createArcReader } from './compact-graph.js';
 import { makeCoverageHeap } from './heap.js';
 import { WALK_GRID_METERS } from './walking.js';
 
 // Pure walking coverage. A run owns one heap and a sequence of completed tiers.
 // The caller supplies a cooperative yield and a generation check, not a renderer.
 export function createCoverageEngine(graph, terminals, walkSeeds, yieldTask) {
-    const { nodeCount, nodeXY, edgeAB, edgeDirs, edgeLengths, offsets, to, weight } = graph;
+    const { nodeCount, nodeXY, edgeAB, edgeDirs, edgeLengths } = graph;
+    const { start: arcStart, end: arcEnd, target, cost } = createArcReader(graph);
     let pool = null;
 
-    function start({ anchor, originRadius, token, isCurrent, onTier, onIdle, onError }) {
-        if (!pool || pool.token === token) {
+    function start({
+        anchor,
+        originRadius,
+        originInfo,
+        token,
+        isCurrent,
+        onTier,
+        onIdle,
+        onError,
+    }) {
+        if (!pool || pool.token === token || pool.remaining.some((a) => a.length !== nodeCount)) {
             pool = {
                 remaining: Array.from({ length: 4 }, () => new Float32Array(nodeCount)),
-                settled: Array.from({ length: 4 }, () => new Uint8Array(nodeCount)),
+                settled: Array.from({ length: 4 }, () => bitset(nodeCount)),
                 token,
             };
         }
@@ -37,6 +49,7 @@ export function createCoverageEngine(graph, terminals, walkSeeds, yieldTask) {
         let failed = false;
 
         function includeOriginNode(node) {
+            if (!nodeXY) return;
             const x = Math.floor(nodeXY[2 * node] / (10 * WALK_GRID_METERS));
             const y = Math.floor(nodeXY[2 * node + 1] / (10 * WALK_GRID_METERS));
             const box = state.originBounds;
@@ -57,6 +70,12 @@ export function createCoverageEngine(graph, terminals, walkSeeds, yieldTask) {
         }
 
         function seedOrigin() {
+            if (originInfo) {
+                state.originInterval = originInfo.interval;
+                for (const [node, distance] of originInfo.seeds)
+                    seed(3, node, originRadius - distance);
+                return;
+            }
             if (!anchor || originRadius <= 0) return;
             if (anchor.edgeIndex !== undefined && originRadius > anchor.offset) {
                 const id = anchor.edgeIndex;
@@ -86,8 +105,8 @@ export function createCoverageEngine(graph, terminals, walkSeeds, yieldTask) {
                     seed(tier, node, radius);
                     // A terminal is a valid trip endpoint, not a street shortcut.
                     if (terminals.has(node)) {
-                        for (let i = offsets[node]; i < offsets[node + 1]; ++i) {
-                            seed(tier, to[i], radius - weight[i]);
+                        for (let i = arcStart(node); i < arcEnd(node); ++i) {
+                            seed(tier, target(i), radius - cost(i));
                         }
                     }
                 }
@@ -102,14 +121,15 @@ export function createCoverageEngine(graph, terminals, walkSeeds, yieldTask) {
                     const budget = -negative;
                     counters.popped++;
                     processed++;
-                    if (settled[tier][node] || budget + 0.001 < remaining[tier][node]) continue;
-                    settled[tier][node] = 1;
+                    if (hasBit(settled[tier], node) || budget + 0.001 < remaining[tier][node])
+                        continue;
+                    setBit(settled[tier], node);
                     hasCoverage = true;
                     if (tier === 3) includeOriginNode(node);
                     counters.settled++;
                     if (terminals.has(node)) continue;
-                    for (let i = offsets[node]; i < offsets[node + 1]; ++i) {
-                        seed(tier, to[i], budget - weight[i]);
+                    for (let i = arcStart(node); i < arcEnd(node); ++i) {
+                        seed(tier, target(i), budget - cost(i));
                     }
                 }
                 counters.cpuMs += performance.now() - started;

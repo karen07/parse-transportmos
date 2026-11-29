@@ -51,7 +51,9 @@ needed. Cache fingerprints are implementation-specific, not migration versions.
 | Map moving during calculation | Cancel stale painting without losing results |
 | Boot preview | Network graph not downloaded until opened |
 | Lazy geometry failure | Explicit fallback, no crash |
-| Binary data round trip | Same nodes, distances, flags and terminal indexes |
+| Binary data round trip | Same stops, routes, anchors, nodes, distances, flags and terminal indexes |
+| Metadata codec | Exact numeric/string round trip; reject truncation and invalid tags |
+| Wire version change | Reject old magic; full build required |
 | UI-only rebuild | Network/geometry bytes unchanged |
 | Published modules | All relative imports resolve at unchanged source paths |
 
@@ -226,3 +228,22 @@ matched the previous renderer. This is a small-scene comparison, not a full
 map or browser integration test. HTTP browser navigation was blocked by the
 environment and pinned vendor download could not resolve its registry host.
 Full browser E2E and current Moscow build remain unverified.
+
+Preview checks: compare boarding index rows with the original route scan,
+spatial index before/after structured cloning and walking distances against
+Bellman-Ford. Actual WebGL raster output and full browser routing remain
+acceptance gates, along with Moscow workload profiling.
+
+## 0.21.0 runtime topology and Worker
+
+Compact graph tests compare original forward/reverse rows, weights, bounded
+paths, multi-source coverage and station terminals. The real Node worker
+fixture exercises network loading, walking, RAPTOR evidence, paths, coverage
+and cancellation. On a saved Moscow network, 1,790,169 original vertices and
+4,215,431 directed arcs become 1,081,728 explicit rows and 2,798,549 explicit
+arcs plus chain records. All original forward/reverse rows and 100 bounded
+walking searches matched the original topology. Original geometry is retained.
+These are representation and equivalence measurements, not end-to-end speed
+benchmarks or a new OSM compilation. No actual WebGL2 context or HTTP browser
+navigation was available. GPU output, Safari, Docker and full Moscow rebuild
+remain acceptance gates.

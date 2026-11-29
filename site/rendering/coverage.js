@@ -1,3 +1,5 @@
+import { createCoverageGPU } from './coverage-gpu.js';
+import { bitset, hasBit, setBit } from '../routing/bitset.js';
 import { coverageWidthForZoom, coverageRingSpans } from './detail.js';
 import { WALK_GRID_METERS } from '../routing/walking.js';
 
@@ -20,6 +22,7 @@ export function createCoverageRenderer({
     onComposite,
     onTinySkipped,
     checkRenderIdle,
+    useGPU = false,
 }) {
     const ORIGIN_LON = originLon,
         ORIGIN_LAT = originLat;
@@ -45,6 +48,18 @@ export function createCoverageRenderer({
     const coverageContexts = coverageCanvases.map((canvas) =>
         canvas.getContext('2d', { alpha: true }),
     );
+
+    // Experimental, opt-in backend; a failed batch is replayed on Canvas 2D.
+    let gpu = null;
+    if (useGPU) {
+        try {
+            gpu = createCoverageGPU();
+        } catch (error) {
+            console.warn('[map] coverage WebGL setup failed', error);
+        }
+    }
+    const gpuSegments = gpu ? new Float32Array(8192 * 3 * 4) : null;
+    let coverageScale = 1;
 
     // Painting never owns the search: its cursor may lag behind Dijkstra safely.
     // Canvases preserve the 2/1/0/origin stacking even when sources arrive later.
@@ -122,7 +137,7 @@ export function createCoverageRenderer({
     // Reconstruct a viewport from settled wave state, never from all-city strokes.
     function* rebuildCoverageViewSteps(tiers) {
         if (!coverageState || !getGrid()) return;
-        const seen = new Uint8Array(walkEdges.length);
+        const seen = bitset(walkEdges.length);
         const grid = getGrid();
         const bounds = coverageBounds;
         let x0 = Math.max(grid.minX, Math.floor(bounds[0] / WALK_GRID_METERS));
@@ -146,16 +161,16 @@ export function createCoverageRenderer({
         function* append(ids) {
             for (const id of ids) {
                 if ((++checked & 2047) === 0) yield;
-                if (seen[id]) continue;
-                seen[id] = 1;
+                if (hasBit(seen, id)) continue;
+                setBit(seen, id);
                 const a = walkEdgeAB[2 * id],
                     b = walkEdgeAB[2 * id + 1];
                 if (!coverageEdgeInViewAB(a, b)) continue;
                 for (const tier of tiers) {
                     const reached = coverageState.settled[tier];
                     if (
-                        reached[a] ||
-                        reached[b] ||
+                        hasBit(reached, a) ||
+                        hasBit(reached, b) ||
                         (tier === 3 && coverageState.originInterval?.id === id)
                     ) {
                         coverageViewEdges[tier].push(id);
@@ -213,6 +228,7 @@ export function createCoverageRenderer({
         const topLeft = map.containerPointToLayerPoint([0, 0]);
         const size = map.getSize();
         const scale = Math.min(window.devicePixelRatio || 1, 1.5);
+        coverageScale = scale;
         const width = Math.max(1, Math.round(size.x * scale));
         const height = Math.max(1, Math.round(size.y * scale));
         coverageSize = size;
@@ -329,8 +345,8 @@ export function createCoverageRenderer({
         let scanned = 0;
         let tinySkipped = 0;
         let drawn = 0;
-        ctx.beginPath();
-        while (position < ids.length && scanned < 65536) {
+        if (!gpu) ctx.beginPath();
+        while (position < ids.length && scanned < (gpu ? 8192 : 65536)) {
             if ((scanned & 255) === 0 && performance.now() >= deadline) break;
             const id = ids[position++];
             scanned++;
@@ -341,9 +357,13 @@ export function createCoverageRenderer({
                 b = walkEdgeAB[2 * id + 1];
             if (!coverageEdgeInViewAB(a, b)) continue;
             const left =
-                direction === 3 || !settled[a] ? 0 : Math.min(1, Math.max(0, budgets[a] / length));
+                direction === 3 || !hasBit(settled, a)
+                    ? 0
+                    : Math.min(1, Math.max(0, budgets[a] / length));
             const right =
-                direction === 2 || !settled[b] ? 0 : Math.min(1, Math.max(0, budgets[b] / length));
+                direction === 2 || !hasBit(settled, b)
+                    ? 0
+                    : Math.min(1, Math.max(0, budgets[b] / length));
             const origin =
                 tier === 3 && coverageState.originInterval?.id === id
                     ? coverageState.originInterval
@@ -381,13 +401,44 @@ export function createCoverageRenderer({
                         coverageTinySeen[tier][key] = 1;
                     }
                 }
-                ctx.moveTo(x0, y0);
-                ctx.lineTo(x1, y1);
+                if (gpu) {
+                    const offset = drawn * 4;
+                    gpuSegments[offset] = x0;
+                    gpuSegments[offset + 1] = y0;
+                    gpuSegments[offset + 2] = x1;
+                    gpuSegments[offset + 3] = y1;
+                } else {
+                    ctx.moveTo(x0, y0);
+                    ctx.lineTo(x1, y1);
+                }
                 drawn++;
             }
         }
         if (drawn) {
-            ctx.stroke();
+            if (gpu) {
+                let success = false;
+                try {
+                    success = gpu.draw(
+                        ctx,
+                        gpuSegments,
+                        drawn,
+                        ctx.canvas.width / coverageScale,
+                        ctx.canvas.height / coverageScale,
+                        coverageScale,
+                    );
+                } catch (error) {
+                    console.warn('[map] coverage WebGL draw failed', error);
+                }
+                if (!success) {
+                    gpu = null;
+                    ctx.beginPath();
+                    for (let i = 0; i < drawn * 4; i += 4) {
+                        ctx.moveTo(gpuSegments[i], gpuSegments[i + 1]);
+                        ctx.lineTo(gpuSegments[i + 2], gpuSegments[i + 3]);
+                    }
+                    ctx.stroke();
+                }
+            } else ctx.stroke();
             coverageMasksDirty = true;
         }
         coverageCursor[tier] = position;
@@ -544,6 +595,7 @@ export function createCoverageRenderer({
             ),
             dirtyCoverageTiles: coverageMasksDirty ? 1 : 0,
             coverageComposites: coverageCompositeCount,
+            coverageBackend: gpu ? 'webgl2' : 'canvas2d',
         }),
         bytes: () =>
             [coverageCanvas, ...coverageCanvases].reduce(

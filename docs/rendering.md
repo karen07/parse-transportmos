@@ -111,6 +111,17 @@ The renderer receives the coverage result and notification of completed tiers.
 Keep all four masks, opacity, colors, geographic rings, zoom hide/rebuild,
 tiny-cell filtering and partial edge rules unchanged. The app observes paint
 readiness and diagnostic counters, but does not own the coverage queues.
-No new browser-dependent rendering path. A single animation-frame scheduler
+A single animation-frame scheduler
 coalesces viewport redraw and painting; wheel debounce is retained. The
 coverageComposite count is reset per new result, rather than cumulative.
+
+## Coverage storage and GPU backend
+
+Settled flags are bitsets indexed by original walking vertex. Coverage masks
+retain tier order and fractional edge clipping. WebGL2 is an optional
+accelerated raster backend, enabled by default when available. Use
+`?coverage-gpu=0` to force Canvas 2D. It batches
+round-capped segments into a WebGL2 scratch canvas, then composites into the
+existing Canvas 2D masks. CPU selection and clipping are unchanged. Context
+setup or draw failure falls back to Canvas 2D. No GPU result may alter routing.
+The actual GPU path and its performance still require browser acceptance.

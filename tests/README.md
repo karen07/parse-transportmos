@@ -22,7 +22,8 @@ The full published graph is decoded separately by the release workflow.
 See [validation](../docs/validation.md) for the authoritative contract.
 
 The fast suite includes independent differential RAPTOR and walking tests,
-structural decoder corruption tests and audit comparison tests. See the
+structural decoder corruption tests, binary metadata round trips, cross-language
+golden metadata and audit comparison tests. See the
 validation contract for exact coverage, audit comparison and benchmark commands.
 
 The OSM parser fixture exercises real extraction when pyosmium is installed.
@@ -37,3 +38,7 @@ from damaged derived files without a real regional PBF. See validation.
 
 The fast suite exercises the production coverage wave with stubbed UI callbacks;
 see the validation contract for scope and limits.
+
+Compact topology equivalence is checked in `compact-graph.mjs`. The fast suite
+also runs `engine-worker.mjs` against the offline site using real Node worker
+threads. These checks do not replace browser or GPU acceptance.

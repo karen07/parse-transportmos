@@ -382,7 +382,12 @@ function loadTransportData(transportConfig) {
             else if (message.type === 'ready') {
                 console.info('[map] WORKER decode', message.decodeMs, 'ms');
                 console.info('[map] WORKER pedestrian CSR', message.csrMs, 'ms');
-                worker.terminate();
+                console.info('[map] WORKER spatial grid', message.gridMs, 'ms');
+                if (message.engine) {
+                    worker.onmessage = null;
+                    worker.onerror = null;
+                    message.data.engineWorker = worker;
+                } else worker.terminate();
                 resolve(message.data);
             } else if (message.type === 'error') {
                 worker.terminate();
@@ -393,7 +398,10 @@ function loadTransportData(transportConfig) {
             worker.terminate();
             reject(new Error(event.message || 'Data Worker could not start'));
         };
-        worker.postMessage({ url: new URL(transportConfig.data_file, document.baseURI).href });
+        worker.postMessage({
+            url: new URL(transportConfig.data_file, document.baseURI).href,
+            engineConfig: transportConfig,
+        });
     });
 }
 

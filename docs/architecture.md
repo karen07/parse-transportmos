@@ -25,7 +25,8 @@ warm load, wall time to visible results, memory, and correctness.
 1. `site_builder.py`, `vendor.py`, `publication.py`: pack resources, vendor pinned
    libraries, validate and stage an exact publication.
 1. `web/routes-data-worker.js`: fetch, inflate, validate and decode data, build
-   forward walking CSR and transfer typed arrays to the application.
+   compact walking topology and spatial grid. Retain the query engine and
+   transfer drawing geometry and spatial buffers to the application.
 1. `web/boot-loader.js`: display splash, initialize network loading and start
    the ES module entry point only when preview mode permits it.
 1. `web/routes.js`: coordinate selection, controls, route/stop layers, itinerary
@@ -43,6 +44,10 @@ Derived indexes may be rebuilt from compact data when sending them costs more.
 | `ui/location.js` | Cancellable one-shot geolocation |
 | `routing/cache.js` | Bounded LRU primitives |
 | `routing/heap.js` | Typed min-heap |
+| `routing/compact-graph.js` | Compact chain topology and arc access |
+| `routing/walking-csr.js` | Lazy local fallback adjacency |
+| `routing/engine-worker.js` | Persistent query service |
+| `routing/engine-client.js`, `engine-wire.js` | Query lifetime and evidence transport |
 | `routing/legs.js` | Stable direction identity and leg endpoints |
 | `routing/walking.js` | Spatial grid, snap, forward/reverse Dijkstra, paths |
 | `routing/continuations.js` | Strict/estimated direction continuation policy |
@@ -89,14 +94,13 @@ A small regression (target at most 5% on representative end-to-end workloads)
 is acceptable for meaningful simplification, never for incorrect results or
 unresponsive interaction. This is a measurement target, not a verified SLA.
 Keep existing compact arrays, bounded caches and binary encoding while they
-provide material benefit. Future graph contraction, workers and extra indexes
-are conditional on observed user problems, not committed roadmap requirements.
+provide material benefit. Additional graph or rendering optimizations require measured user benefit.
 
-## From click to pixels (0.19.0)
+## From click to pixels (0.21.0)
 
 1. `routes.js#scheduleRender` captures the generation and snaps the origin.
 1. `routing/coverage.js` begins the small origin tier; `routing/walking.js`
-   finds boarding stops. The same directed street CSR serves both searches.
+   finds boarding stops. The same compact directed topology serves both searches.
 1. `routing/reachability.js` builds or reuses RAPTOR rounds. Each evidence
    event adds an alighting node and remaining budget to the coverage engine.
 1. Closing a round schedules one heap traversal in the coverage engine. A
@@ -105,6 +109,7 @@ are conditional on observed user problems, not committed roadmap requirements.
    in geographic rings, paints opaque masks and composites the output.
 1. The app observes engine and layer readiness, then publishes the final timing.
 
-No additional runtime dependencies or graph copies. Routing still runs in the
-main thread with cooperative yields. The existing data Worker only decodes the
-network. Full worker migration is not part of this candidate.
+No new runtime dependencies. The persistent data Worker owns query topology;
+geometry and completed coverage arrays transfer to the UI. Route metadata
+and transfers are shared by value with the UI for presentation and fallback.
+Local fallback builds its own adjacency only when required.

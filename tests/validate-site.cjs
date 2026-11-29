@@ -7,6 +7,81 @@ const root = process.argv[2];
 const config = JSON.parse(fs.readFileSync(path.join(root, 'routes-config.json')));
 global.self = { postMessage() {} };
 vm.runInThisContext(fs.readFileSync(path.join(root, config.data_worker_file), 'utf8'));
+// Independent minimal encoder for mutations of the Python-generated fixture.
+function encodeTestMetadata(root) {
+    const strings = new Map();
+    function intern(value) {
+        if (!strings.has(value)) strings.set(value, strings.size);
+    }
+    function collect(value) {
+        if (typeof value === 'string') intern(value);
+        else if (Array.isArray(value)) value.forEach(collect);
+        else if (value && typeof value === 'object') {
+            for (const [key, child] of Object.entries(value)) {
+                intern(key);
+                collect(child);
+            }
+        }
+    }
+    collect(root);
+    const output = [];
+    function u(value) {
+        while (value >= 128) {
+            output.push((value & 127) | 128);
+            value = Math.floor(value / 128);
+        }
+        output.push(value);
+    }
+    u(strings.size);
+    for (const value of strings.keys()) {
+        const bytes = Buffer.from(value);
+        u(bytes.length);
+        for (const byte of bytes) output.push(byte);
+    }
+    function write(value) {
+        if (value === null) output.push(0);
+        else if (typeof value === 'boolean') output.push(value ? 2 : 1);
+        else if (typeof value === 'number') {
+            output.push(5);
+            const bytes = Buffer.alloc(8);
+            bytes.writeDoubleLE(value);
+            output.push(...bytes);
+        } else if (typeof value === 'string') {
+            output.push(6);
+            u(strings.get(value));
+        } else if (Array.isArray(value)) {
+            output.push(7);
+            u(value.length);
+            value.forEach(write);
+        } else {
+            const entries = Object.entries(value);
+            output.push(8);
+            u(entries.length);
+            for (const [key, child] of entries) {
+                u(strings.get(key));
+                write(child);
+            }
+        }
+    }
+    write(root);
+    return Buffer.from(output);
+}
+
+// Golden metadata produced by the Python codec; values are independently asserted.
+const goldenMetadata = Buffer.from(
+    '080001610162016305666c61677307737472696e67730ad09cd0b5d182d180d0be08efbbbf68656c' +
+        '6c6f0805050a03070600010903008001ffffffff0f020b0201029d9d0203070504010301059b2ba1' +
+        '869b84063d05ffffffffffff3f43050000000000000080040703000201',
+    'hex',
+);
+assert.deepEqual(decodeMetadata(goldenMetadata), {
+    strings: ['\ufeffhello', '\u041c\u0435\u0442\u0440\u043e', ''],
+    a: [0, 128, 4294967295],
+    b: [0.1, -1825.5],
+    c: [-1, 1, 1e-14, 9007199254740991, -0],
+    flags: [null, true, false],
+});
+
 function checkBootBrowserWarning() {
     const script = fs.readFileSync(path.join(root, 'boot-loader.js'), 'utf8');
     const html = fs.readFileSync(path.join(root, 'routes.html'), 'utf8');
@@ -77,7 +152,40 @@ async function main() {
     assert.equal(edgeLengthPredictor(0, 0, 2000000000, 2000000000), 0);
     const network = await decodeTransportBytes(bytes);
     validateNetwork(network);
+    if (network.boarding_index) {
+        assert.equal(network.boarding_index.length, network.stops.length);
+        for (const [index, stop] of network.stops.entries()) {
+            const expected = [];
+            for (const [r, key] of stop.routes.entries()) {
+                for (const [d, direction] of network.routes[key].directions.entries()) {
+                    for (const [p, value] of direction.stops.entries()) {
+                        const role = direction.stop_roles?.[p] || '';
+                        if (
+                            value === index &&
+                            !role.endsWith('_exit_only') &&
+                            !role.endsWith('_no_access')
+                        )
+                            expected.push(r, d, p);
+                    }
+                }
+            }
+            assert.deepEqual(network.boarding_index[index], expected);
+        }
+    }
     buildWalkingCSR(network.walking);
+    const { buildWalkGrid, hydrateWalkGrid } = await import('../web/routing/walk-grid.js');
+    const { createWalkingRouter } = await import('../web/routing/walking.js');
+    const originalRouter = createWalkingRouter(network.walking, network.stops);
+    const steps = originalRouter.gridSteps();
+    while (!steps.next().done) {}
+    const originalGrid = originalRouter.getGrid();
+    const precomputed = buildWalkGrid(network.walking);
+    const transferred = hydrateWalkGrid(structuredClone(precomputed));
+    for (let y = originalGrid.minY; y <= originalGrid.maxY; y++) {
+        for (let x = originalGrid.minX; x <= originalGrid.maxX; x++) {
+            assert.deepEqual(transferred.get(x, y), originalGrid.get(x, y));
+        }
+    }
     const geo = await decodeTransportBytes(
         new Uint8Array(fs.readFileSync(path.join(root, config.geometry_file))),
     );
@@ -103,12 +211,12 @@ async function main() {
     // Corrupt the metadata while preserving the original streams.
     const raw = zlib.gunzipSync(bytes);
     const size = raw.readUInt32LE(8);
-    const header = JSON.parse(raw.subarray(12, 12 + size));
+    const header = decodeMetadata(raw.subarray(12, 12 + size));
     const streams = raw.subarray(12 + size);
     const encode = (value) => {
-        const text = Buffer.from(JSON.stringify(value));
+        const text = encodeTestMetadata(value);
         const prefix = Buffer.alloc(12);
-        prefix.write('TMAPDATA');
+        prefix.write('TMAPBIN1');
         prefix.writeUInt32LE(text.length, 8);
         return Buffer.concat([prefix, text, streams]);
     };
@@ -136,6 +244,18 @@ async function main() {
         bad.walk_transfers.estimated_arcs = invalid;
         await assert.rejects(decodeTransportBytes(encode(bad)), /estimated transfer/);
     }
+    const missing = structuredClone(header);
+    missing.binary_sections.pop();
+    await assert.rejects(decodeTransportBytes(encode(missing)), /Missing binary network section/);
+    const duplicate = structuredClone(header);
+    duplicate.binary_sections.push(duplicate.binary_sections[0]);
+    await assert.rejects(decodeTransportBytes(encode(duplicate)), /Invalid binary network section/);
+    const old = Buffer.from(raw);
+    old.write('TMAPDATA');
+    await assert.rejects(decodeTransportBytes(old), /magic/);
+    assert.throws(() => decodeMetadata(Uint8Array.of(0, 255)), /tag/);
+    assert.throws(() => decodeMetadata(Uint8Array.of(1, 1, 255)), /UTF-8|encoded data/i);
+    assert.throws(() => decodeMetadata(Uint8Array.of(0, 8, 0, 0)), /trailing/);
     const badTerminal = structuredClone(header);
     badTerminal.walking.terminal_nodes = [header.walking.node_count];
     await assert.rejects(decodeTransportBytes(encode(badTerminal)), /terminals/);

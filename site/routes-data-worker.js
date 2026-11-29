@@ -32,8 +32,125 @@ function varintReader(bytes) {
             return (value >>> 1) ^ -(value & 1);
         },
         byte,
+        remaining: () => bytes.length - position,
+        take(size) {
+            if (!validCount(size, bytes.length - position)) {
+                throw new Error('Truncated binary metadata');
+            }
+            const result = bytes.subarray(position, position + size);
+            position += size;
+            return result;
+        },
         complete: () => position === bytes.length,
     };
+}
+
+// The same checked varint reader is used for metadata and all graph streams.
+function decodeMetadata(bytes) {
+    const input = varintReader(bytes);
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    function count() {
+        const size = input.unsigned();
+        if (size > input.remaining()) throw new Error('Invalid metadata count');
+        return size;
+    }
+    const strings = [];
+    const unique = new Set();
+    const stringCount = count();
+    for (let i = 0; i < stringCount; i++) {
+        const value = decoder.decode(input.take(input.unsigned()));
+        if (unique.has(value)) throw new Error('Duplicate metadata string');
+        strings.push(value);
+        unique.add(value);
+    }
+    function string() {
+        const index = input.unsigned();
+        if (index >= strings.length) throw new Error('Invalid metadata string index');
+        return strings[index];
+    }
+    function scale() {
+        const exponent = input.byte();
+        if (exponent < 1 || exponent > 7) throw new Error('Invalid metadata decimal scale');
+        return 10 ** exponent;
+    }
+    function read(depth = 0) {
+        if (depth > 64) throw new Error('Metadata nesting exceeds 64');
+        const tag = input.byte();
+        switch (tag) {
+            case 0:
+                return null;
+            case 1:
+                return false;
+            case 2:
+                return true;
+            case 3:
+                return input.unsigned();
+            case 4:
+                return input.signed();
+            case 5: {
+                const raw = input.take(8);
+                const value = new DataView(raw.buffer, raw.byteOffset, 8).getFloat64(0, true);
+                if (!Number.isFinite(value)) throw new Error('Invalid metadata number');
+                return value;
+            }
+            case 6:
+                return string();
+            case 7: {
+                const size = count();
+                const result = [];
+                for (let i = 0; i < size; i++) result.push(read(depth + 1));
+                return result;
+            }
+            case 8: {
+                const size = count();
+                const result = {};
+                for (let i = 0; i < size; i++) {
+                    const key = string();
+                    if (Object.hasOwn(result, key)) throw new Error('Duplicate metadata key');
+                    const value = read(depth + 1);
+                    if (key === '__proto__') {
+                        Object.defineProperty(result, key, {
+                            value,
+                            writable: true,
+                            enumerable: true,
+                            configurable: true,
+                        });
+                    } else {
+                        result[key] = value;
+                    }
+                }
+                return result;
+            }
+            case 9:
+            case 10:
+            case 11: {
+                const size = count();
+                const divisor = tag === 11 ? scale() : 1;
+                const result = [];
+                for (let i = 0; i < size; i++) {
+                    result.push(
+                        tag === 9
+                            ? input.unsigned()
+                            : tag === 10
+                              ? string()
+                              : input.signed() / divisor,
+                    );
+                }
+                return result;
+            }
+            case 12: {
+                const divisor = scale();
+                return input.signed() / divisor;
+            }
+            default:
+                throw new Error('Unknown metadata tag');
+        }
+    }
+    const root = read();
+    if (!root || typeof root !== 'object' || Array.isArray(root) || !input.complete()) {
+        throw new Error('Invalid metadata root or trailing bytes');
+    }
+    return root;
 }
 
 const integerSqrt = Math.sqrt;
@@ -184,10 +301,10 @@ async function decodeTransportBytes(bytes) {
         bytes.length >= 12 &&
         bytes[0] === 84 &&
         bytes[1] === 77 &&
-        decoder.decode(bytes.subarray(0, 8)) === 'TMAPDATA';
+        decoder.decode(bytes.subarray(0, 8)) === 'TMAPBIN1';
     self.postMessage({
         type: 'phase',
-        stage: 'PARSING JSON',
+        stage: 'DECODING DATA',
         detail: 'Decoding the transport network...',
     });
     if (!binary) throw new Error('Invalid binary network magic');
@@ -199,23 +316,49 @@ async function decodeTransportBytes(bytes) {
         );
         let cursor = 12 + length;
         if (cursor > bytes.length) throw new Error('Truncated binary network header');
-        data = JSON.parse(decoder.decode(bytes.subarray(12, cursor)));
-        const allowed = new Set([
-            'walking.nodes',
-            'walking.edge_a',
-            'walking.edge_b',
-            'walking.edge_meters',
-            'walking.edge_dirs',
-            'walk_transfers.degrees',
-            'walk_transfers.targets',
-            'walk_transfers.weights',
-            'route_geometries.data',
-        ]);
+        data = decodeMetadata(bytes.subarray(12, cursor));
+        const geometry = Object.hasOwn(data, 'route_geometries');
+        if (
+            geometry
+                ? Object.hasOwn(data, 'walking') ||
+                  Object.hasOwn(data, 'walk_transfers') ||
+                  Object.hasOwn(data, 'routes') ||
+                  Object.hasOwn(data, 'stops')
+                : !Object.hasOwn(data, 'walking') ||
+                  !Object.hasOwn(data, 'walk_transfers') ||
+                  !Object.hasOwn(data, 'routes') ||
+                  !Object.hasOwn(data, 'stops')
+        ) {
+            throw new Error('Invalid binary resource kind');
+        }
+        const allowed = new Set(
+            geometry
+                ? ['route_geometries.data']
+                : [
+                      'walking.nodes',
+                      'walking.edge_a',
+                      'walking.edge_b',
+                      'walking.edge_meters',
+                      'walking.edge_dirs',
+                      'walk_transfers.degrees',
+                      'walk_transfers.targets',
+                      'walk_transfers.weights',
+                  ],
+        );
         if (!Array.isArray(data.binary_sections)) throw new Error('Missing binary sections');
-        for (const [group, key, size] of data.binary_sections) {
+        for (const descriptor of data.binary_sections) {
+            if (!Array.isArray(descriptor) || descriptor.length !== 3) {
+                throw new Error('Invalid binary network section');
+            }
+            const [group, key, size] = descriptor;
             if (
+                typeof group !== 'string' ||
+                typeof key !== 'string' ||
                 !allowed.delete(group + '.' + key) ||
                 !data[group] ||
+                typeof data[group] !== 'object' ||
+                Array.isArray(data[group]) ||
+                Object.hasOwn(data[group], key) ||
                 !Number.isSafeInteger(size) ||
                 size < 0 ||
                 size > bytes.length - cursor
@@ -225,6 +368,7 @@ async function decodeTransportBytes(bytes) {
             data[group][key] = bytes.subarray(cursor, cursor + size);
             cursor += size;
         }
+        if (allowed.size) throw new Error('Missing binary network section');
         if (cursor !== bytes.length) throw new Error('Trailing binary network bytes');
         delete data.binary_sections;
     }
@@ -372,6 +516,29 @@ function validateNetwork(data) {
             }
         }
     }
+    if (data.boarding_index !== undefined) {
+        const rows = data.boarding_index;
+        if (!Array.isArray(rows) || rows.length !== stops.length) {
+            throw new Error('Invalid boarding index');
+        }
+        for (let stop = 0; stop < rows.length; ++stop) {
+            const row = rows[stop];
+            if (!Array.isArray(row) || row.length % 3) throw new Error('Invalid boarding row');
+            for (let i = 0; i < row.length; i += 3) {
+                const [r, d, p] = [row[i], row[i + 1], row[i + 2]];
+                const key = stops[stop].routes?.[r];
+                const direction = routes[key]?.directions?.[d];
+                const role = direction?.stop_roles?.[p] || '';
+                if (
+                    ![r, d, p].every((n) => Number.isInteger(n) && n >= 0) ||
+                    direction?.stops?.[p] !== stop ||
+                    role.endsWith('_exit_only') ||
+                    role.endsWith('_no_access')
+                )
+                    throw new Error('Invalid boarding entry');
+            }
+        }
+    }
 }
 
 // Build adjacency off the UI thread; all three buffers are transferred.
@@ -381,15 +548,14 @@ function buildWalkingCSR(walking) {
     const walkEdgeAB = walking.edgeAB;
     const walkEdgeDirs = walking.edgeDirs;
     const walkEdgeLengths = walking.edgeLengths;
-    const walkDegree = new Uint32Array(walkNodes.length);
+    const walkOffsets = new Uint32Array(walkNodes.length + 1);
     for (let i = 0; i < walkEdges.length; ++i) {
         const direction = walkEdgeDirs[i];
-        if (direction !== 3 && direction !== 13) walkDegree[walkEdgeAB[2 * i]]++;
-        if (direction !== 2 && direction !== 12) walkDegree[walkEdgeAB[2 * i + 1]]++;
+        if (direction !== 3 && direction !== 13) walkOffsets[walkEdgeAB[2 * i] + 1]++;
+        if (direction !== 2 && direction !== 12) walkOffsets[walkEdgeAB[2 * i + 1] + 1]++;
     }
-    const walkOffsets = new Uint32Array(walkNodes.length + 1);
     for (let i = 0; i < walkNodes.length; ++i) {
-        walkOffsets[i + 1] = walkOffsets[i] + walkDegree[i];
+        walkOffsets[i + 1] += walkOffsets[i];
     }
     const walkTo = new Uint32Array(walkOffsets[walkNodes.length]);
     const walkWeight = new Float32Array(walkTo.length);
@@ -417,9 +583,14 @@ function buildWalkingCSR(walking) {
 }
 
 // Graph decode uses transferable typed arrays, not deep structured cloning.
+let engineHandler = null;
 self.onmessage = async (event) => {
+    if (engineHandler && event.data.type?.startsWith('engine-')) {
+        await engineHandler(event.data);
+        return;
+    }
     try {
-        const { url, geometryOnly } = event.data;
+        const { url, geometryOnly, engineConfig } = event.data;
         self.postMessage({
             type: 'phase',
             stage: 'FETCHING DATA',
@@ -484,9 +655,86 @@ self.onmessage = async (event) => {
         }
         validateNetwork(data);
         buildWalkingCSR(data.walking);
+        try {
+            const { compactWalkingCSR } = await import('./routing/compact-graph.js');
+            const compact = compactWalkingCSR(data.walking, data.stops);
+            if (compact) Object.assign(data.walking, compact);
+        } catch (error) {
+            console.warn('[map] Compact walking topology fallback', error);
+        }
         const csrMs = Math.round(performance.now() - csrStarted);
+        // Index geometry before transferring its buffers; no graph cloning.
+        const gridStarted = performance.now();
+        try {
+            const { buildWalkGrid } = await import('./routing/walk-grid.js');
+            data.walking.segmentGrid = buildWalkGrid(data.walking);
+        } catch (error) {
+            console.warn('[map] Worker grid fallback', error);
+        }
+        const gridMs = Math.round(performance.now() - gridStarted);
+        // Retain the compact adjacency in the persistent engine. The renderer
+        // receives only geometry, the grid and small route/transfer metadata.
+        if (engineConfig && engineConfig.walk_speed > 0) {
+            try {
+                const { createEngineService } = await import('./routing/engine-worker.js');
+                const grid = data.walking.segmentGrid;
+                const { routingTopology } = await import('./routing/compact-graph.js');
+                const topology = routingTopology(data.walking);
+                engineHandler = createEngineService(
+                    { ...data, walking: topology },
+                    engineConfig,
+                    (message, transfer = []) => self.postMessage(message, transfer),
+                );
+                const {
+                    nodeCount,
+                    edgeCount,
+                    terminalNodes,
+                    nodeXY,
+                    edgeAB,
+                    edgeDirs,
+                    edgeLengths,
+                    contraction,
+                } = data.walking;
+                const uiWalking = {
+                    nodeCount,
+                    edgeCount,
+                    terminalNodes,
+                    nodeXY,
+                    edgeAB,
+                    edgeDirs,
+                    edgeLengths,
+                    contraction,
+                    segmentGrid: grid,
+                };
+                const transfer = [
+                    nodeXY,
+                    edgeAB,
+                    edgeDirs,
+                    edgeLengths,
+                    ...Object.values(grid || {}).filter(ArrayBuffer.isView),
+                ].map((value) => value.buffer);
+                self.postMessage(
+                    {
+                        type: 'ready',
+                        engine: true,
+                        data: { ...data, walking: uiWalking },
+                        decodeMs,
+                        csrMs,
+                        gridMs,
+                    },
+                    transfer,
+                );
+                return;
+            } catch (error) {
+                engineHandler = null;
+                console.warn('[map] Engine Worker fallback', error);
+            }
+        }
         const transfer = [];
         for (const value of Object.values(data.walking)) {
+            if (ArrayBuffer.isView(value)) transfer.push(value.buffer);
+        }
+        for (const value of Object.values(data.walking.segmentGrid || {})) {
             if (ArrayBuffer.isView(value)) transfer.push(value.buffer);
         }
         for (const value of Object.values(data.walk_transfers || {})) {
@@ -497,7 +745,7 @@ self.onmessage = async (event) => {
             stage: 'BUILDING GRAPH',
             detail: 'Transferring binary graph buffers to the map...',
         });
-        self.postMessage({ type: 'ready', data, decodeMs, csrMs }, transfer);
+        self.postMessage({ type: 'ready', data, decodeMs, csrMs, gridMs }, transfer);
     } catch (error) {
         self.postMessage({ type: 'error', message: String(error.message || error) });
     }

@@ -1,4 +1,45 @@
-# Checkpoint: v0.19.2 publication without file digests
+# Checkpoint: v0.21.0 runtime topology and Worker
+
+Baseline: v0.21.0-preview.1. Runtime compact chain topology preserves original
+vertices and weights; persistent data Worker executes routing and coverage.
+Geometry and completed coverage buffers transfer to UI; local fallback is lazy.
+Offline boarding index and startup spatial grid retained. Automatic WebGL2 with
+Canvas fallback; no actual GPU output validation. See validation for measured
+Moscow topology equivalence and Worker fixture checks. Wire format unchanged.
+Full browser, Docker, fresh Moscow build and Safari remain unverified.
+Coverage PARTIAL.
+
+# Checkpoint: v0.21.0-preview.1 optimization preview
+
+Baseline: v0.20.0 source archive. Implemented heap bypass for linear walking
+chains (not topology reduction), bitsets for settled/seen flags, lower peak
+CSR construction allocation, offline boarding index, spatial grid in the
+existing data Worker, and opt-in experimental WebGL2 batch rasterization.
+Full routing Worker and reduced serialized walking graph are not implemented.
+VERIFY: inner fast suite passed on Node.js 22.16.0, 35/36 Python tests
+(pyosmium unavailable), 2916 differential walking queries, coverage/client
+flow, offline fixture and index comparisons. Chromium could not create a
+WebGL2 context here; GPU raster output and speed are unverified. No full
+Moscow build, full browser E2E or Safari benchmark. Use full build for the
+new boarding index; old binary data remains readable. Coverage PARTIAL.
+
+# Checkpoint: v0.20.0 unified binary resources
+
+Baseline: supplied v0.19.2 source archive. TMAPBIN1 replaces the JSON metadata
+inside both compressed resources with a shared string dictionary and tagged
+numeric/array/map codec. Preserve existing walking/transfer/geometry streams,
+stop and direction identities, lazy geometry and stable publication filenames.
+Full build required; no legacy decoder. No routing algorithm changes.
+VERIFY: local inner fast suite on Node.js 22.16.0, 35/36 Python checks passed
+(pyosmium unavailable), JS regressions and offline fixture decoder passed.
+On a saved earlier Moscow dataset, raw network 25,617,012 -> 20,672,553 B,
+gzip 12,432,060 -> 12,211,880 B; raw geometry 7,388,498 -> 7,029,239 B,
+gzip 3,080,428 -> 3,055,886 B. This is a metadata-only re-encoding comparison,
+not a new OSM compilation. Decoded network (including CSR) and geometry
+matched between old and new workers, excluding geometry identity. No Docker,
+full current Moscow rebuild or actual browser E2E tested. Coverage PARTIAL.
+
+## Prior checkpoint: v0.19.2 publication without file digests
 
 Baseline: v0.19.1 source archive. Remove publication file digests and source
 byte comparisons so generated text may be formatted before release. Manifest

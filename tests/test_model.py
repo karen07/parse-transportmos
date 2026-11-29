@@ -235,7 +235,7 @@ class PublicationTests(unittest.TestCase):
             thread.start()
             try:
                 base = f"http://127.0.0.1:{server.server_port}/{folder}/"
-                pending = [base + "routes.js"]
+                pending = [base + "routes.js", base + "routes-data-worker.js"]
                 visited = set()
                 while pending:
                     url = pending.pop()
@@ -246,13 +246,15 @@ class PublicationTests(unittest.TestCase):
                     with urllib.request.urlopen(url, timeout=5) as response:
                         self.assertEqual(response.status, 200)
                         text = response.read().decode("ascii")
-                    for relative in re.findall(r'from\s+["\'](\.[^"\']+)["\']', text):
+                    for relative in re.findall(
+                        r'(?:from\s+|import\(\s*)["\'](\.[^"\']+)["\']', text
+                    ):
                         pending.append(urllib.parse.urljoin(url, relative))
                 expected = sum(
                     len(list((ROOT.parent / "web" / name).glob("*.js")))
                     for name in ("routing", "rendering", "ui")
                 )
-                self.assertEqual(len(visited), 1 + expected)
+                self.assertEqual(len(visited), 2 + expected)
             finally:
                 server.shutdown()
                 thread.join()

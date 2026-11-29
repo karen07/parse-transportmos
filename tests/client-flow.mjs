@@ -162,7 +162,7 @@ import { createCoverageRenderer } from '../web/rendering/coverage.js';
     };
     const state = {
         remaining: Array.from({ length: 4 }, () => Float32Array.from([50, 0])),
-        settled: Array.from({ length: 4 }, () => Uint8Array.from([1, 0])),
+        settled: Array.from({ length: 4 }, () => Uint8Array.from([1])),
         ready: [false, false, false, true],
         originBounds: [0, 0, 0, 0],
         originInterval: null,
