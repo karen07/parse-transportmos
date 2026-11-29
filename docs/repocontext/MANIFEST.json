@@ -1,10 +1,10 @@
 {
     "schema_version": 1,
     "project_id": "parse-transportmos",
-    "application_version": "0.21.0",
+    "application_version": "0.25.0",
     "content_language": "en",
     "scope": {
-        "baseline_archive": "parse-transportmos-source-v0.21.0-preview.1.tar.gz",
+        "baseline_archive": "parse-transportmos-source-v0.24.0-flat.tar.gz",
         "excluded": [
             "generated build/site",
             "caches",
@@ -14,7 +14,7 @@
         ],
         "hash_scope": "all source archive paths outside docs/repocontext; pack documents hashed separately"
     },
-    "fingerprint_sha256": "384e74f76b471d291aed0a0199d0f08fffaa47813f8bc88d3dd20bbbc667252c",
+    "fingerprint_sha256": "372ec38ad46aa2cc3c0cd15ad29e56cc8ee0415629ff3f6586114c6f44f9fa86",
     "fingerprint_method": "SHA-256 of sorted UTF-8 path + NUL + lowercase SHA-256 hex + LF records",
     "source_hashes": {
         ".github/workflows/deploy.yml": "933e87d28cc0e3ec117f8e015e9005ef75b060e53ede99f10c3c73f96d9a30b8",
@@ -22,66 +22,68 @@
         ".gitignore": "8a2e1e1a1bda459fb825c1a5cb875f5b1fca293e9fb75998ffa959b1e8fab565",
         "AGENTS.md": "6e99ae192e86992439c1310519aa623b85992ddf404e17399424b5a18f4608e5",
         "LICENSE": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
-        "README.md": "4ab0490ec81021e3186ef2ee023ebcac50fbcf3953d0b31f05a3f38336ffc892",
+        "README.md": "60f6da77e17288f396f5f01e26547c6a4031b8e54ca7acee0c6336b5b9c3f90c",
         "assets/apple-touch-icon.png": "cc8e5d63986752de984e9cae7d8124085dfe60abf1cee7272705c323c7dab964",
         "assets/favicon-32.png": "9a22ba4fbfe38c455ad2e072e1af4678f77ed250957294e4024f5ca3c1a2e7ff",
         "assets/favicon.ico": "696233468d3e7a8a4000d147e092569ed9486e936c72c3a452a59f4c2538915f",
         "assets/favicon.svg": "59474ca60924f7f7ab0948b25ff3a11dacdb799330ea1c01b622d5a15777fabf",
         "build-transport-map.py": "48865f7d870fc898c6e6465943191bfd624f64607ffe7ef4beadd199634d9ee3",
-        "docs/architecture.md": "3230c56d8d9624482ecaf1699ee2e2fd1580d2491e8b66cbae20b86e8b3ad31d",
+        "docs/architecture.md": "a9ad4761f1e25d8f0ec84df265eb22b001a005a226af8e3d918e13a1465a88e4",
         "docs/binary-format.md": "6a09dbe452385ff57db37802a7dc70d53017c3db86d9860938095fd98f600e0d",
-        "docs/graph-model.md": "af1b6bcc11be1314162031385906c9631424ee8fc22eaa20ac24b418c6a32985",
-        "docs/rendering.md": "0428b7ca3939a6ebb0699e294d999de6a2377cd1dcf774f0ac288fe562a4a1bb",
-        "docs/routing.md": "7f939fa069fd35fe765e1154268d98e483edf2e2f98716e4ea5ff0e45cfe4813",
-        "docs/validation.md": "386a75c9dce5271a2f0dadef0dcb68100fdb18f1aadf64f789f80d65a4bf2ece",
+        "docs/graph-model.md": "37686c1e03e5aa39425e9a5f93de03a9f4c554922e8f1dafa35cbb2f39394aca",
+        "docs/rendering.md": "34266a59d81b1121fa32468bef2519ce8b22b7eb1ae3d55a57113de4040a13da",
+        "docs/routing.md": "b5c966ddf7a27a12b2723feaecf3cb03184f43e5e1803cbaa9f74b1f90dd7c0d",
+        "docs/validation.md": "5f6aac6bcfbd121e9797bdb149e3be33754e43d6ab5d67d1933bcffe84763ae5",
         "tests/Dockerfile.browser": "c0068908f6a6dd57fc232f5ddce6da895c922348e5f3a32a0026ab8f6eace4c0",
         "tests/Dockerfile.fast": "9f58af0870aa2950c6c89856e6e4b4215c05489cd16728c5b44c629392d63477",
         "tests/README.md": "0d7f8e876a131b33a3796e50a74ab5a3eb03cd5a11f39ee3ff923f9d0aca4c1a",
         "tests/audit-compare.py": "70c8d84a69a70f0e3ad604cd6670c09a409879f7de8857e3af66218a98cd2b19",
-        "tests/benchmark-startup.mjs": "12d02257798da4c1493f539b4b108205ce463bdc9843d4957203a95a7ee9d2c3",
+        "tests/benchmark-startup.mjs": "f74ee7a3492e123be4f6c7780343ed065b2d160e588d02c34c3b7d0588c1e132",
         "tests/benchmark.mjs": "892b94b1a5ae50b5ab644cd5fb96f50023cd965c4d9e0580e715e62db758718a",
         "tests/browser.py": "f2ff51ef6c83b420470cdd1d088eaacc551ef9466e24ecd8d04def29766d593c",
         "tests/build-fixture.py": "0b2549380eaf75ad861254291195966c28b57d62fc8053286569bd3b8e59b7f9",
         "tests/check-source.py": "fd799091fc4ed14d1a87cac5bef7fc6926262dd1a44a2d90b873ecb5069f7060",
-        "tests/client-flow.mjs": "4f20d339d0fc4218a79846fcf249a61e6f28b954b9a71c18d974e9501d22415a",
+        "tests/client-flow.mjs": "2a84ba350f9b1a93c7ee5375d7f4f2796953da59372777b57c820f3099c9916a",
         "tests/compact-graph.mjs": "c54df9cc4a0f5ea60d9ae117f99ac2af03cebda5a45db0167453f7ffcfa52e76",
         "tests/coverage-wave.mjs": "ac5735dab3a400fd2122ff4c2269bda3515281fd2be8475f8f360adfb15c72ce",
         "tests/engine-node-host.mjs": "be429b01ed3099812b6ddad7be931db9c242529ba1c33ee0fd89fa6b0a05fe4d",
-        "tests/engine-worker.mjs": "527b6f6e0a1e07a8c6b99861f8be36acca69395f719387080a03169b814f7ffa",
-        "tests/fast.sh": "19ba247dabfa0af07617227475e4cfbd19532c3181685f4cd4eb77bd7500bde3",
+        "tests/engine-worker.mjs": "9627e2cae4f05922c9722bc365826d205012866d97ce034635a4148386ad2ab9",
+        "tests/fast.sh": "fff7ba944b512b0af6a6422b34c9e880c3719e93e0fcedb267df320d1f9299c2",
         "tests/fixtures/osm-quality.osm": "ae2b45891b0ce0ffdde4ee760f7a163815ab7be3b4442c6cc8a65c8f5472a92a",
-        "tests/fixtures/routes.json": "86f3fe363d5d069d4da88aa6a6608cb04f88cba42aa75ad584e38a9df659f6c8",
+        "tests/fixtures/routes.json": "c949c6d1cf7b39e069b25183fd92a62e4c0b481678f6172209e48fdb6f157a90",
         "tests/fixtures/walking.json": "3557c47fb7eb58e61617b37b23228d7bc5f1bced438af000f574b6d65106b32e",
-        "tests/model.mjs": "9d9529e8877f952108693b015b9c223c86094c6added5d3455c4f340927377c2",
-        "tests/raptor-driver.mjs": "0d78a52be22a104a9b845e7ad38d8011693c1f5af7ca8382b6e8b47fb363440c",
+        "tests/model.mjs": "27ac3184804ececec640083e903c1cd823554737218238bd74a7f481430f996d",
+        "tests/raptor-driver.mjs": "483d6b80cebadcaf9d26123027fef0ef46860c57f6bacaf9e1250700f99dec96",
+        "tests/raptor-final-round.mjs": "5fd0ccc9bd08863e0a144afc55cb69fdadc40416b8f120ae964be1b8cad27713",
         "tests/run.sh": "4649ac7f8a676b19486edef2d9888bb2d7c050fc7e860b37da4c43efe96bdca5",
         "tests/test_audit_compare.py": "663c70e8febc63acfc429ea80c6ba27bd3eed442201bb0e938ee87dc7f34427f",
         "tests/test_binary_codec.py": "56f585a1b58280c544219fc4088aae7d4ce3680deab3326b763872a3e5e274db",
         "tests/test_cache_contract.py": "659b7f5b96be78bba412e8e5b77f890ac71a87e59783e35e94897549274ac25b",
         "tests/test_differential.py": "257bd11bd65000ed833cd572001ab96fb48962ce677a999573858eb6ed618770",
+        "tests/test_intervals.py": "09f18dcd829ca493f5f10bed2386d0ed7fd291689312797adadf4348624728d2",
         "tests/test_model.py": "2de6be24bc1a839ecd53ba7db88109d964d7d2a6fb4f481a61462786da2ebc04",
         "tests/test_osm_parser.py": "0ac6565280be28d9a5f009791141573de4facfd31826e351608e07826d59cb7c",
-        "tests/test_osm_quality.py": "97e60fedb2eae091fc9a59d82317558cd419b6e8e66bb5247e3dd2a0b0d7eb58",
+        "tests/test_osm_quality.py": "91b7ae63637a52c57e9543115b0213d6d6575dbfab91316757ee588066611daa",
         "tests/validate-site.cjs": "03f30cbc1d55c8636b2b7fe6da27c48ad1d8c6d022948bcce05d87c43e06fa63",
         "tests/walking-property.mjs": "c9737d02bfc22004045955112e98af79ee9ab6e39f4ae848e2d5b8d1beb86549",
         "transport_map/__init__.py": "5903ef11e7f6eb035295675cb909e2c949fef040cc67e7e02b88d771b7b82bec",
         "transport_map/area.py": "39582dfc5e95eb34928619bb2fa5f0524969f0893fdb25024c6c61e2425bd977",
         "transport_map/binary_codec.py": "236d7a27cfa084cf717623fa698f6a0b8f7e5b5de58e0daa794e443d0bd190c2",
         "transport_map/boot_svg.py": "ab261e6791c0b93ea5c5a7f669ab6e89f4c60a043c6dc122f0fbfe29ead39387",
-        "transport_map/cli.py": "e9b4b9f30e74da2dcea86f4009cae0ee7ab05c01e4b685c94417fb86ebc090a2",
-        "transport_map/common.py": "e0ce1139dbbc3026a4bd5e2f9eaa07311887dc00e5f290e46574c319002fa227",
+        "transport_map/cli.py": "dcb3ffaf9c3b0aad776ef46155e96b4eb00c21de55a9b4a8d59b10f6f4c10335",
+        "transport_map/common.py": "4e28be0cc4a925fdb85f1697ef08c349113ab63c402736b0e96f31d5b8610033",
         "transport_map/diagnostics.py": "dc641bea92a42df43cc19555abfcfe1657e0fdf90723b9577f231e2fb27def91",
         "transport_map/i18n.py": "7c98edf70e7415c6fae5950d987425080c141a2006c1f5698879fa9a6e956d80",
         "transport_map/major_roads.py": "c51c3dce6c1780fa543b4f13db14b7014c851661282cdb1ad40b599907eaf5ef",
         "transport_map/osm_sources.py": "7b3d82e7034415326d37e25da94e15ca4b92192df90c6250e8b54b014a9ed626",
-        "transport_map/pedestrian.py": "dabb87677806b5eb1ef8a89dd73b9098c1c4d9a1a2162255c0492bd09557bac0",
+        "transport_map/pedestrian.py": "4f70002094a3b1957ebf23a57b591c1ad4dcbd3186de94dcd9480a411bc58b00",
         "transport_map/publication.py": "c4549f7c4f138a3f61e166b6395490be39102a9075d9ddb2c4dbc5d25ff08677",
         "transport_map/site_builder.py": "99d093cf0a04ca683b250d714b7d11704b7cd9780eeb05f30adf4ca6b82f32b5",
-        "transport_map/station_access.py": "56b348a0c82aa4eb1ddd94c3698e1d5230135540e0c4ecc24b8188087c889437",
+        "transport_map/station_access.py": "5d65b9b26dd014ed1d18d501a636dd19fb165f7669f0ef5a83d4256f5bb2e488",
         "transport_map/station_osm.py": "b62856832ed7bb72557389ba3f2db303354c41a5babd12dbf20758e70f35542c",
         "transport_map/transfers.py": "9019050abe4dba963d1d7a7f5f93e1bb66bec6f29ea278af629508762a085303",
-        "transport_map/transport.py": "8e4c39a0bd4e237021d64a36d595e25977f839443b0be4a86c8b7ec646394177",
-        "transport_map/transport_index.py": "bf6631c7c27bbf29345ac27a35f08790b37766d7f56a98bd1fa461fbf3e72321",
+        "transport_map/transport.py": "47dfdb10b47248ab7edfd3d4cd437d7b182947900450000e651690509a2a9930",
+        "transport_map/transport_index.py": "2fc85cd677628f7699761b524b4d9bb51cb51b62bffdef3b464af441e8a57519",
         "transport_map/vendor.py": "4c47cf51c52de32d8c2bca3a9b90460dd8262f29163b6d8358df17fb729424f9",
         "transport_map/walking.py": "d9cb74e0fa05a0e2086ab31f6773a81e889054532880b9550fa46ba1322d1e8f",
         "web/boot-loader.css": "e4f837c9882597c014cf1f682945078c6f2891f2569f53bc9e6a6c0229da462d",
@@ -93,29 +95,30 @@
         "web/language.js": "93e47a8f68c3f02e39c10491bc1c9f6e1f21ba9a4834bff3867895a9196f3b36",
         "web/page.html": "635bd0fd65b25db008a4594d8a55550e4a0abc34728e73554111412b31ea6f3f",
         "web/rendering/coverage-gpu.js": "167909eb037705d1a34092e08cf7a46d4e27e732b1a2d28ad5f1975cc51de556",
-        "web/rendering/coverage.js": "75c9f36cc7242459336da23914a42676ec24a0c6aa9b4b511000820f1ae7b3f1",
+        "web/rendering/coverage.js": "579d09799e5f7ff5d5b04f76d0b788c270d7d365ba796044cf5fab32b09b6322",
         "web/rendering/deferred-geometry.js": "f70a1b415816db8581c1b9480b58cc7065e23266a2303eadc38045a5f6655082",
         "web/rendering/detail.js": "409aab4becda1aebd4025f96e8aa3f5102872618f4032c074608f26f101c16f3",
+        "web/rendering/edge-queue.js": "b87648fcec2dd236d7946482e52e4cedcbec791ebdf7495e49cc1a5bcfbcb230",
         "web/rendering/geometry.js": "f11526d6be14adc6695fbafb99947afa9130ee5883e3e3946743d6a89be11a15",
-        "web/routes-data-worker.js": "e6922da0db450b8a7a07f49f66f93e2f401b61fd18be443eb08123b6d259797d",
+        "web/routes-data-worker.js": "f184573b8a6eafe972d892acd378d4e3ad785eef3643e1fe6356984dd41f2547",
         "web/routes.css": "136bee6a65311cf3aeb38c47d3d7e1497eb0ae76bb8a32dc3944147868d4b8f7",
-        "web/routes.js": "e1c425985be89ce16c08e26f769d24039e1b47a3481ff9603e449eb369996e34",
+        "web/routes.js": "44aa336f6c3dce2c354c5aac804d344c6aa6c4a69d78b53e33a7d0635e993392",
         "web/routing/bitset.js": "2953d04f5f5498c3065c2302235e03f1712822d4bdf0a5a39d6930a4d0eb43c9",
         "web/routing/cache.js": "0d661ff34b92f13730df3417922fef233523fa4a586a59211bea6fdef9359a7d",
         "web/routing/compact-graph.js": "f4b0d77fda04372ef10926b7167bc1a0cef204a02017406e83e9064e70810264",
         "web/routing/continuations.js": "29bb8887ccf1396ffe63e3062f07297ec415f1515457e297f63fb415befc1e0b",
         "web/routing/coverage.js": "28639fe9fe2e74887fb5296e524ff3b2acee77481627ef4d200648eb28085e34",
-        "web/routing/engine-client.js": "adfde86bbdd6b1f49aa912954472317009c37914b40dc0ec4678ee9042118f93",
-        "web/routing/engine-wire.js": "79e5ce36421450772d317732a2560670353c27e5a77868ec161732b3dceba8d7",
-        "web/routing/engine-worker.js": "cc24c9841b0272e608c621ff236e0ee0cbb7552aa5457454a3559628eeb57fb2",
+        "web/routing/engine-client.js": "b5ee0024806eeb31f5fb9e32ba3022ed4f5436cd4c94593a0ea89d6129ec29e0",
+        "web/routing/engine-wire.js": "17f3b0529fbba1a5ac536f7180fdcd9197491a069c9ca26539b994ce9d413fc8",
+        "web/routing/engine-worker.js": "8aadc336351a548ffc706c8cefcb5e4d57859b57260567047432c26a16626ed7",
         "web/routing/heap.js": "80fb4020e7c5d2c033a9b5d310baf565b45bd6d9366a9eb3de01a85bc5effbd3",
         "web/routing/itinerary-order.js": "c116f80f7db1776e7e240cb78fc6f5f9b3548d83e547429528795d1ebb6a447e",
         "web/routing/legs.js": "203d7eef064eb135ff42c99a93100844e36de1a376c73ab6e2aefcd0d6d2779b",
         "web/routing/metrics.js": "88d89a66585e115a63caf2405a37412837c51188162df32fbd3c62d62e29dbcb",
-        "web/routing/raptor-labels.js": "19d9bb0ac231678692727c83887f0659a5eaa47740554d622cb4e73dd2c4c065",
-        "web/routing/raptor.js": "9071fbb99864c08ddf19cb80341b83a1e64c261616003c2ef446664b536aca90",
+        "web/routing/raptor-labels.js": "cb0fe56f92a8f1acfea67986e3ba6eeda83e5799b0053cbd8b4d9cbef5389478",
+        "web/routing/raptor.js": "68d65a27423764c3af0ab7af55cbeafb4bae935c1036e9dc087bffc9f58a98af",
         "web/routing/reachability.js": "93d7f13b33f541bcd60d29189ff95cc1df69d351ade0a3e36176638321d968d8",
-        "web/routing/settings.js": "ed441297d8c19d6be8ae7cd92610dcc64882e47ce2446687a7dfd68b95732d0d",
+        "web/routing/settings.js": "826fa6c9b6c7542a108b663ada1d76575147968a108988a187aded2cb99f22b7",
         "web/routing/walk-grid.js": "c78a6c361fdccb5f1053f37987cc0d6f40ee6783af624a8b3ea508a98a1e20ad",
         "web/routing/walking-csr.js": "0168fa0c273c6fd3a9eccf415711644e2df3866b65cd8639e6ca17ea014d6a79",
         "web/routing/walking.js": "f52d99bdf2f2431ac3e587af47fb138915177d955ab0f4f3198b58fe5848193a",
@@ -149,7 +152,7 @@
                 "docs/routing.md",
                 "docs/validation.md"
             ],
-            "sha256": "3230c56d8d9624482ecaf1699ee2e2fd1580d2491e8b66cbae20b86e8b3ad31d"
+            "sha256": "a9ad4761f1e25d8f0ec84df265eb22b001a005a226af8e3d918e13a1465a88e4"
         },
         {
             "path": "docs/graph-model.md",
@@ -172,7 +175,7 @@
                 "transport_map/transport_index.py",
                 "transport_map/walking.py"
             ],
-            "sha256": "af1b6bcc11be1314162031385906c9631424ee8fc22eaa20ac24b418c6a32985"
+            "sha256": "37686c1e03e5aa39425e9a5f93de03a9f4c554922e8f1dafa35cbb2f39394aca"
         },
         {
             "path": "docs/routing.md",
@@ -189,6 +192,7 @@
                 "tests/coverage-wave.mjs",
                 "tests/model.mjs",
                 "tests/raptor-driver.mjs",
+                "tests/raptor-final-round.mjs",
                 "web/routes.js",
                 "web/routing/bitset.js",
                 "web/routing/cache.js",
@@ -210,7 +214,7 @@
                 "web/routing/walking-csr.js",
                 "web/routing/walking.js"
             ],
-            "sha256": "7f939fa069fd35fe765e1154268d98e483edf2e2f98716e4ea5ff0e45cfe4813"
+            "sha256": "b5c966ddf7a27a12b2723feaecf3cb03184f43e5e1803cbaa9f74b1f90dd7c0d"
         },
         {
             "path": "docs/binary-format.md",
@@ -260,6 +264,7 @@
                 "web/rendering/coverage.js",
                 "web/rendering/deferred-geometry.js",
                 "web/rendering/detail.js",
+                "web/rendering/edge-queue.js",
                 "web/rendering/geometry.js",
                 "web/routes.css",
                 "web/styles/dark.json",
@@ -267,7 +272,7 @@
                 "web/ui/location.js",
                 "web/ui/share-state.js"
             ],
-            "sha256": "0428b7ca3939a6ebb0699e294d999de6a2377cd1dcf774f0ac288fe562a4a1bb"
+            "sha256": "34266a59d81b1121fa32468bef2519ce8b22b7eb1ae3d55a57113de4040a13da"
         },
         {
             "path": "docs/validation.md",
@@ -301,11 +306,13 @@
                 "tests/fixtures/walking.json",
                 "tests/model.mjs",
                 "tests/raptor-driver.mjs",
+                "tests/raptor-final-round.mjs",
                 "tests/run.sh",
                 "tests/test_audit_compare.py",
                 "tests/test_binary_codec.py",
                 "tests/test_cache_contract.py",
                 "tests/test_differential.py",
+                "tests/test_intervals.py",
                 "tests/test_model.py",
                 "tests/test_osm_parser.py",
                 "tests/test_osm_quality.py",
@@ -313,7 +320,7 @@
                 "tests/walking-property.mjs",
                 "transport_map/diagnostics.py"
             ],
-            "sha256": "386a75c9dce5271a2f0dadef0dcb68100fdb18f1aadf64f789f80d65a4bf2ece"
+            "sha256": "5f6aac6bcfbd121e9797bdb149e3be33754e43d6ab5d67d1933bcffe84763ae5"
         },
         {
             "path": "docs/repocontext/components/build-operations.md",
@@ -335,35 +342,35 @@
                 "transport_map/pedestrian.py",
                 "transport_map/transfers.py"
             ],
-            "sha256": "eaba545d25e2d7b49549325572e73b686893114b0ff4431e7af8e49c4609aabf"
+            "sha256": "96735ff468122d6509241b7d4c54b496128c708abe861ff2078504634ab4182a"
         },
         {
             "path": "docs/repocontext/INDEX.md",
             "summary": "Task navigation",
             "keywords": [],
             "source_paths": [],
-            "sha256": "a7007fe6b2e4a4bc6aeb3623ea156eef9cadf7796e418535b2e2f88a0d1c5b9e"
+            "sha256": "8c34a64c9b4beb2016fd679347c2475e3960557bfe992ebf425339ca7fdb5f48"
         },
         {
             "path": "docs/repocontext/CONTEXT.md",
             "summary": "Essential development context",
             "keywords": [],
             "source_paths": [],
-            "sha256": "9850dc301705e2a1f57a1da2d3f753a4d5b580ead77147ce492cb12051ef24fb"
+            "sha256": "929657db6dac74c96f7659f691d2a421524421f938b49f19cc17015cdd754e9a"
         },
         {
             "path": "docs/repocontext/COVERAGE.md",
             "summary": "Semantic review status and gaps",
             "keywords": [],
             "source_paths": [],
-            "sha256": "3a90d614be1aa3f7337d15075a658c4f146705416c8b8f81396bed6ed09e8435"
+            "sha256": "1dbbdcc3643bdcdd6c230125e4fde1518d9fe82b487f264db1f7dc04f7de1dc4"
         },
         {
             "path": "docs/repocontext/STATE.md",
             "summary": "Documentation checkpoint",
             "keywords": [],
             "source_paths": [],
-            "sha256": "d7d48e5487e0ca283da5d4ceb235fc387f7c23c784ab6ab7180684dc02189b5b"
+            "sha256": "7f9c14bb95781d5c27625bd42c7b7004566a86c06e8549f2b2212d85fcc05f55"
         }
     ],
     "coverage_status": "partial",
@@ -452,7 +459,7 @@
                 "web/routing/walking.js"
             ],
             "status": "partial",
-            "notes": "Label-cap instrumentation tested; full expansion and walking path reconstruction trace pending. Shared round generator and independent coverage engine verified by direct/differential tests and old graph comparison. Compact topology equivalence and persistent Worker fixture verified; browser acceptance pending."
+            "notes": "Label-cap instrumentation tested; full expansion and walking path reconstruction trace pending. Shared round generator and independent coverage engine verified by direct/differential tests and old graph comparison. Compact topology equivalence and persistent Worker fixture verified; browser acceptance pending. v0.25.0 final-round evidence and label optimizations compared with baseline trace."
         },
         {
             "subsystem": "App orchestration",
@@ -482,6 +489,7 @@
                 "web/rendering/coverage.js",
                 "web/rendering/deferred-geometry.js",
                 "web/rendering/detail.js",
+                "web/rendering/edge-queue.js",
                 "web/rendering/geometry.js",
                 "web/routes.css",
                 "web/styles/dark.json",
@@ -518,11 +526,13 @@
                 "tests/fixtures/walking.json",
                 "tests/model.mjs",
                 "tests/raptor-driver.mjs",
+                "tests/raptor-final-round.mjs",
                 "tests/run.sh",
                 "tests/test_audit_compare.py",
                 "tests/test_binary_codec.py",
                 "tests/test_cache_contract.py",
                 "tests/test_differential.py",
+                "tests/test_intervals.py",
                 "tests/test_model.py",
                 "tests/test_osm_parser.py",
                 "tests/test_osm_quality.py",
@@ -530,7 +540,7 @@
                 "tests/walking-property.mjs"
             ],
             "status": "partial",
-            "notes": "Fast suite executed; cache and evidence regressions reviewed. Full browser acceptance and complete fixture audit pending. Production-wave and private access policy regressions executed in 0.18.2. Direct client-flow tests and prior direct-round evidence comparison passed. v0.19.1 Docker dispatch and CI inspected; inner fast tests and mocked CLI passed; real Docker build unverified."
+            "notes": "Fast suite executed; cache and evidence regressions reviewed. Full browser acceptance and complete fixture audit pending. Production-wave and private access policy regressions executed in 0.18.2. Direct client-flow tests and prior direct-round evidence comparison passed. v0.19.1 Docker dispatch and CI inspected; inner fast tests and mocked CLI passed; real Docker build unverified. v0.25.0 final-round baseline trace regression passed."
         },
         {
             "subsystem": "Repository instructions and public docs",

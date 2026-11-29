@@ -18,21 +18,37 @@ export function directionCodec(routes) {
         }
         return result;
     }
-    function mapEvidence(evidence, transform) {
-        return evidence.map(
-            (round) =>
-                new Map(
-                    [...round].map(([stop, paths]) => [
-                        stop,
-                        new Map(
-                            [...paths].map(([key, bucket]) => [
-                                key,
-                                bucket.map((candidate) => mapCandidate(candidate, transform)),
-                            ]),
-                        ),
-                    ]),
-                ),
-        );
+    // Each bucket is bounded by the RAPTOR evidence policy. Preserve map order.
+    function* evidenceBatches(evidence, limit = 128) {
+        let batch = [];
+        for (let tier = 0; tier < evidence.length; tier++) {
+            for (const [stop, paths] of evidence[tier]) {
+                if (!paths.size) batch.push([tier, stop, null, []]);
+                for (const [key, bucket] of paths) {
+                    batch.push([tier, stop, key, bucket.map((c) => mapCandidate(c, encode))]);
+                    if (batch.length >= limit) {
+                        yield batch;
+                        batch = [];
+                    }
+                }
+                if (batch.length >= limit) {
+                    yield batch;
+                    batch = [];
+                }
+            }
+        }
+        if (batch.length) yield batch;
+    }
+    function appendEvidence(evidence, entries) {
+        for (const [tier, stop, key, bucket] of entries) {
+            let paths = evidence[tier].get(stop);
+            if (!paths) evidence[tier].set(stop, (paths = new Map()));
+            if (key !== null)
+                paths.set(
+                    key,
+                    bucket.map((c) => mapCandidate(c, decode)),
+                );
+        }
     }
     function encode(direction) {
         const id = ids.get(direction);
@@ -48,7 +64,7 @@ export function directionCodec(routes) {
         decode,
         packCandidate: (candidate) => mapCandidate(candidate, encode),
         unpackCandidate: (candidate) => mapCandidate(candidate, decode),
-        packEvidence: (evidence) => mapEvidence(evidence, encode),
-        unpackEvidence: (evidence) => mapEvidence(evidence, decode),
+        evidenceBatches,
+        appendEvidence,
     };
 }

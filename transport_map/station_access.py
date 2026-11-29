@@ -179,6 +179,39 @@ def station_platform_graph_nodes(
     return list(result.items())
 
 
+def station_internal_reachability(edges, street_anchors):
+    """Index pre-hub internal topology, without walking around on streets."""
+    forward = defaultdict(list)
+    reverse = defaultdict(list)
+    weak = defaultdict(list)
+    for a, b, _, flag in edges:
+        if flag not in (3, 13):
+            forward[a].append(b)
+            reverse[b].append(a)
+        if flag not in (2, 12):
+            forward[b].append(a)
+            reverse[a].append(b)
+        weak[a].append(b)
+        weak[b].append(a)
+
+    def visit(source, adjacency):
+        seen = {source}
+        queue = [source]
+        for node in queue:
+            if node != source and node < len(street_anchors) and street_anchors[node]:
+                continue
+            for target in adjacency.get(node, ()):
+                if target not in seen:
+                    seen.add(target)
+                    queue.append(target)
+        return seen
+
+    def reach(source):
+        return visit(source, forward), visit(source, reverse), visit(source, weak)
+
+    return reach
+
+
 def add_station_access_links(
     graph,
     stops,
@@ -190,56 +223,63 @@ def add_station_access_links(
     exterior_roots=None,
     snapped_platform_nodes=None,
     direct_access=None,
+    station_edges=None,
+    street_anchors=(),
 ):
-    """Build boarding links from mapped entrances OR reachable OSM platforms.
-
-    A stop_position on train tracks is not itself a pedestrian street node.
-    stop_area membership identifies permitted boarding interfaces, while
-    shared OSM walking-component membership validates platform street access.
-    Every boarding-to-platform edge is explicitly an estimated station cost.
-    """
+    """Retain mapped paths and complement them with associated station doors."""
     nodes = graph["nodes"]
     edges = graph["edges"]
+    original_count = len(nodes)
     osm_node_index = osm_node_index or {}
     osm_way_index = osm_way_index or {}
     entrance_nodes = {item["entrance_id"]: item["walk_node"] for item in entrance_stops}
+    # The compiler supplies original non-exterior edges, before virtual hubs.
+    reach = station_internal_reachability(
+        edges if station_edges is None else station_edges, street_anchors
+    )
     attached = 0
-    connected_entrances = 0
-    connected_platforms = 0
-    missing = 0
-    still_unattached = 0
+    counts = Counter()
+    stations = []
+
+    def allowed_direction(node, direction):
+        if not 0 <= node < original_count or direction not in (11, 12, 13):
+            return 0
+        entry = direction in (11, 13) and (
+            direct_access is None or direct_access[0][node]
+        )
+        exit_ = direction in (11, 12) and (
+            direct_access is None or direct_access[1][node]
+        )
+        return 11 if entry and exit_ else 13 if entry else 12 if exit_ else 0
+
+    def directions(flag):
+        return {11: {"entry", "exit"}, 12: {"exit"}, 13: {"entry"}}.get(flag, set())
+
     for stop in stops:
+        candidates = entrances.access.get(stop["id"], {})
+        platforms = entrances.platform_access.get(stop["id"], {})
+        if not candidates and not platforms:
+            continue
         available = {}
+        existing = stop.get("walk_node", -1)
+        existing_direction = allowed_direction(existing, 11)
 
         def add_available(node, x, y, direction, source):
-            if direction not in (11, 12, 13):
+            direction = allowed_direction(node, direction)
+            if not direction:
                 return
-            if direct_access is not None:
-                # Hub -> node is exit; node -> hub is entry. Do not invent
-                # either direction through a disconnected entrance/platform.
-                entry = direction in (11, 13) and direct_access[0][node]
-                exit_ = direction in (11, 12) and direct_access[1][node]
-                if not entry and not exit_:
-                    return
-                direction = 11 if entry and exit_ else 13 if entry else 12
             key = (node, source)
             old = available.get(key)
             if old is not None and old[2] != direction:
                 direction = 11
             available[key] = (x, y, direction)
 
-        for entrance_id, (x, y, direction) in entrances.access.get(
-            stop["id"], {}
-        ).items():
-            node = entrance_nodes.get(entrance_id, -1)
-            if node >= 0:
-                add_available(node, x, y, direction, "entrance")
-        for key, role in entrances.platform_access.get(stop["id"], {}).items():
+        for key, role in platforms.items():
             if exterior_parents is None or exterior_roots is None:
                 continue
             if role == "conflicting_roles":
                 continue
-            candidates = station_platform_graph_nodes(
+            platform_nodes = station_platform_graph_nodes(
                 key,
                 stop,
                 nodes,
@@ -253,7 +293,7 @@ def add_station_access_links(
             role_direction = (
                 13 if "entry_only" in role else 12 if "exit_only" in role else 11
             )
-            for node, direction in candidates:
+            for node, direction in platform_nodes:
                 if role_direction != 11:
                     if direction not in (11, role_direction):
                         continue
@@ -263,66 +303,121 @@ def add_station_access_links(
                     "platform_geometry" if role == "platform_geometry" else "platform"
                 )
                 add_available(node, x, y, direction, source)
+
+        # A complete mapped stop remains authoritative over platform estimates.
+        if existing_direction == 11:
+            available.clear()
+        elif existing_direction:
+            available = {
+                key: value for key, value in available.items() if key[0] != existing
+            }
+        anchors = [(node, value[2]) for (node, _), value in available.items()]
+        if existing_direction:
+            anchors.append((existing, existing_direction))
+        mapped_exit = set()
+        mapped_entry = set()
+        internally_connected = set()
+        if candidates:
+            for node, direction in anchors:
+                forward, reverse, weak = reach(node)
+                internally_connected.update(weak)
+                if "entry" in directions(direction):
+                    mapped_entry.update(reverse)
+                if "exit" in directions(direction):
+                    mapped_exit.update(forward)
+
+        entrance_audit = []
+        for entrance_id, (x, y, direction) in sorted(candidates.items()):
+            node = entrance_nodes.get(entrance_id, -1)
+            usable = directions(allowed_direction(node, direction))
+            permitted = directions(direction)
+            row = {"id": entrance_id, "walk_node": node, "direction": direction}
+            estimated = set()
+            for label, mapped in (("entry", mapped_entry), ("exit", mapped_exit)):
+                if label not in permitted:
+                    status = "not_allowed"
+                elif not 0 <= node < original_count:
+                    status = "unattached"
+                elif label not in usable:
+                    status = "street_unreachable"
+                elif node in mapped:
+                    status = "mapped"
+                elif node in internally_connected:
+                    # A known one-way internal passage must not be bypassed.
+                    status = "internal_direction_blocked"
+                else:
+                    status = "estimated"
+                    estimated.add(label)
+                row[label] = status
+                counts[label + "_" + status] += 1
+            if estimated:
+                flag = 11 if len(estimated) == 2 else 13 if "entry" in estimated else 12
+                add_available(node, x, y, flag, "entrance")
+                row["estimated_meters"] = round(
+                    max(100.0, math.hypot(x - stop["x"], y - stop["y"]) + 50.0), 1
+                )
+            entrance_audit.append(row)
+
+        if entrance_audit:
+            counts["stops_with_candidates"] += 1
+            counts["entrance_candidates"] += len(entrance_audit)
+            counts["stops_with_multiple_exits"] += (
+                sum(row["exit"] in ("mapped", "estimated") for row in entrance_audit)
+                > 1
+            )
+            stations.append(
+                {
+                    "id": stop["id"],
+                    "name": stop.get("name", ""),
+                    "modes": stop.get("modes", []),
+                    "entrances": entrance_audit,
+                }
+            )
         if not available:
-            if entrances.access.get(stop["id"]) or entrances.platform_access.get(
-                stop["id"]
-            ):
-                missing += 1
-            if stop.get("walk_node", -1) < 0:
-                still_unattached += 1
-            continue
-        existing = stop.get("walk_node", -1)
-        if 0 <= existing < len(nodes):
-            entry = direct_access is None or direct_access[0][existing]
-            exit_ = direct_access is None or direct_access[1][existing]
-            if entry and exit_:
-                # Prefer a complete mapped path over a virtual station hub.
+            if existing_direction:
                 stop["station_access_kind"] = "other_mapped_walk"
                 attached += 1
-                continue
-            if entry or exit_:
-                x, y = nodes[existing]
-                add_available(existing, x, y, 13 if entry else 12, "mapped")
+            elif candidates or platforms:
+                counts["stops_without_usable_station_links"] += 1
+            continue
+
         hub = len(nodes)
         nodes.append([stop["x"], stop["y"]])
         graph.setdefault("terminal_nodes", []).append(hub)
         stop["walk_node"] = hub
+        if existing_direction:
+            # Identity link, not an estimated walk: preserve the exact old
+            # stop access without opening a street shortcut through the hub.
+            edges.append([hub, existing, 0.0, existing_direction])
+            counts["preserved_mapped_anchors"] += 1
         source_types = {source for _node, source in available}
-        stop["station_access_kind"] = (
-            "stop_area_entrance+platform"
-            if "entrance" in source_types and len(source_types) > 1
-            else (
-                "stop_area_entrance"
-                if "entrance" in source_types
-                else (
-                    "platform_geometry_inferred"
-                    if "platform_geometry" in source_types
-                    else "stop_area_platform"
-                )
-            )
-        )
+        if "entrance" in source_types and existing_direction:
+            kind = "mapped_walk+stop_area_entrance"
+        elif "entrance" in source_types and len(source_types) > 1:
+            kind = "stop_area_entrance+platform"
+        elif "entrance" in source_types:
+            kind = "stop_area_entrance"
+        elif "platform_geometry" in source_types:
+            kind = "platform_geometry_inferred"
+        else:
+            kind = "stop_area_platform"
+        stop["station_access_kind"] = kind
         for (node, source), (x, y, direction) in available.items():
             straight = math.hypot(x - stop["x"], y - stop["y"])
-            length = round(max(100.0, min(650.0, straight + 50.0)), 1)
+            length = round(max(100.0, straight + 50.0), 1)
             edges.append([hub, node, length, direction])
-            if source == "entrance":
-                connected_entrances += 1
-            elif source != "mapped":
-                connected_platforms += 1
+            counts[source + "_links"] += 1
         attached += 1
+
+    graph["station_entrance_audit"] = {"counts": dict(counts), "stations": stations}
     print(
         "[station] stop_area:",
         entrances.matched_areas,
-        "stations with entrance/platform access:",
+        "station access:",
         attached,
-        "entrance links:",
-        connected_entrances,
-        "reachable platform links:",
-        connected_platforms,
-        "mapped members without usable street access:",
-        missing,
-        "rail stops still unattached:",
-        still_unattached,
+        "entrance audit:",
+        dict(counts),
+        flush=True,
     )
     return attached
 

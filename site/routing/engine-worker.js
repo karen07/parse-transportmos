@@ -24,8 +24,7 @@ export function createEngineService(
         wave = null;
     const stopDistanceMeters = (a, b) =>
         Math.hypot(stops[a].x - stops[b].x, stops[a].y - stops[b].y);
-    const boardingWaitForRoute = (key) =>
-        S.MODE_BOARDING_WAITS[routes[key]?.mode || routes[key]?.route] ?? S.BOARDING_WAIT_MIN;
+    const boardingWaitForRoute = (key) => S.estimatedBoardingWait(routes[key]);
     const metrics = createTravelMetrics({
         ...S,
         routes,
@@ -146,6 +145,7 @@ export function createEngineService(
             events.push(value);
             if (events.length >= 512) flush();
         }
+        const phaseStarts = new Map();
         const result = await controller.run(args.key, args.required, {
             isCurrent: () => token === generation,
             yieldTask: async () => {
@@ -168,6 +168,12 @@ export function createEngineService(
                 ? (key, direction, pos, tier) =>
                       event(['ride', key, codec.encode(direction), pos, tier])
                 : undefined,
+            onStart(name) {
+                phaseStarts.set(name, performance.now());
+            },
+            onEnd(name, details) {
+                event(['phase', name, performance.now() - phaseStarts.get(name), details]);
+            },
             onRoundDone: (tier) => {
                 event(['round', tier]);
                 flush();
@@ -175,10 +181,20 @@ export function createEngineService(
         });
         flush();
         if (!result || token !== generation) return null;
+        const rounds = result.evidence.length;
+        let started = performance.now();
+        for (const entries of codec.evidenceBatches(result.evidence)) {
+            if (token !== generation) return null;
+            post({ type: 'engine-evidence', id, token, rounds, entries });
+            if (performance.now() - started >= 7) {
+                await yieldTask();
+                started = performance.now();
+            }
+        }
         return {
             nearbyStops: result.nearbyStops,
             builtRounds: result.builtRounds,
-            evidence: codec.packEvidence(result.evidence),
+            evidenceRounds: rounds,
             boardSources: null,
         };
     }

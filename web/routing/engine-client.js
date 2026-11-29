@@ -52,7 +52,17 @@ export function createEngineClient(worker, routes) {
         try {
             if (m.type === 'engine-result' && job) {
                 pending.delete(m.id);
-                job.resolve(m.value);
+                if (m.value?.evidenceRounds !== undefined) {
+                    const { evidenceRounds, ...value } = m.value;
+                    value.evidence =
+                        job.evidence ?? Array.from({ length: evidenceRounds }, () => new Map());
+                    job.resolve(value);
+                } else job.resolve(m.value);
+            } else if (m.type === 'engine-evidence' && job) {
+                const started = performance.now();
+                job.evidence ??= Array.from({ length: m.rounds }, () => new Map());
+                codec.appendEvidence(job.evidence, m.entries);
+                job.hooks.onEvidenceBatch?.(m.entries.length, performance.now() - started);
             } else if (m.type === 'engine-error' && job) {
                 pending.delete(m.id);
                 job.reject(new Error(m.message));
@@ -68,6 +78,7 @@ export function createEngineClient(worker, routes) {
                     else if (item[0] === 'ride')
                         job.hooks.onRideEdge?.(item[1], codec.decode(item[2]), item[3], item[4]);
                     else if (item[0] === 'round') job.hooks.onRoundDone?.(item[1]);
+                    else if (item[0] === 'phase') job.hooks.onPhase?.(item[1], item[2], item[3]);
                 }
             } else if (m.type === 'engine-tier') activeWave?.tier(m);
             else if (m.type === 'engine-idle') activeWave?.complete(m.stats);
@@ -161,10 +172,6 @@ export function createEngineClient(worker, routes) {
         request,
         disable,
         startWave,
-        async search(args, token, hooks) {
-            const value = await request('engine-search', args, token, hooks);
-            if (value) value.evidence = codec.unpackEvidence(value.evidence);
-            return value;
-        },
+        search: (args, token, hooks) => request('engine-search', args, token, hooks),
     };
 }

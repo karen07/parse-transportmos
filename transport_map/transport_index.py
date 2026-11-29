@@ -1,9 +1,25 @@
 """Transport index for the Moscow transport map."""
 
 import math
+import re
 from collections import defaultdict
 
 from .common import EARTH_RADIUS_M, SURFACE_MODES, coord_distance_m, project
+
+
+def parse_interval_minutes(value):
+    """Accept only unambiguous, bounded OSM interval values."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if re.fullmatch(r"[0-9]{1,3}", value):
+        minutes = int(value)
+    elif re.fullmatch(r"[0-9]{1,2}:[0-5][0-9]", value):
+        hours, minutes = map(int, value.split(":"))
+        minutes += 60 * hours
+    else:
+        return None
+    return minutes if 1 <= minutes <= 180 else None
 
 
 def conservative_geometry_edge_lengths(
@@ -361,6 +377,7 @@ def build_index(data_json, grid_size):
     pair_surface_route_directions(route_features, stop_index, stops)
     routes = {}
     geometry_audit = []
+    intervals = defaultdict(set)
 
     for feature in route_features:
         props = feature.get("properties") or {}
@@ -427,6 +444,7 @@ def build_index(data_json, grid_size):
                         "reason": reason,
                     }
                 )
+        intervals[route_key].add(parse_interval_minutes(props.get("interval")))
         route["directions"].append(
             {
                 "relation_id": props.get("relation_id"),
@@ -455,6 +473,16 @@ def build_index(data_json, grid_size):
         )
 
     routes = {key: route for key, route in routes.items() if route["directions"]}
+
+    for key, route in routes.items():
+        values = intervals[key]
+        if len(values) == 1 and None not in values:
+            route["interval_minutes"] = next(iter(values))
+    print(
+        "[travel-model] routes with OSM intervals:",
+        sum("interval_minutes" in route for route in routes.values()),
+        flush=True,
+    )
 
     mapped_edges = sum(
         sum(item is not None for item in direction["edge_meters"])

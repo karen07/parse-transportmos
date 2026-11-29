@@ -504,6 +504,14 @@ function validateNetwork(data) {
     }
     for (const route of Object.values(routes)) {
         if (!Array.isArray(route.directions)) throw new Error('Invalid route directions');
+        if (
+            route.interval_minutes !== undefined &&
+            (!Number.isInteger(route.interval_minutes) ||
+                route.interval_minutes < 1 ||
+                route.interval_minutes > 180)
+        ) {
+            throw new Error('Invalid route interval');
+        }
         for (const direction of route.directions) {
             if (
                 !Array.isArray(direction.stops) ||

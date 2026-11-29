@@ -125,3 +125,17 @@ round-capped segments into a WebGL2 scratch canvas, then composites into the
 existing Canvas 2D masks. CPU selection and clipping are unchanged. Context
 setup or draw failure falls back to Canvas 2D. No GPU result may alter routing.
 The actual GPU path and its performance still require browser acceptance.
+
+For each selection and viewport, retain the ring-ordered visible edge IDs
+from the first non-origin index pass and reuse them for subsequent tiers.
+Invalidate on clear or viewport redraw. The origin retains its bounded scan.
+The diagnostic profile records per-tier round receipt, wave receipt, index
+completion, first nonempty mask composite and completed mask composite, all
+relative to query start. Compositing timestamps are not display timestamps.
+
+Coverage queues use bounded Uint32 chunks instead of growing JavaScript arrays.
+Clear releases all chunks; no full-queue copy is needed during append. GPU
+batches are bounded by actual segment capacity and the frame deadline, not
+by a smaller scanned-edge limit when most edges are rejected by tiny-cell
+filtering. Preserve order, clipping, and CPU fallback. Report queue bytes
+and GPU batch counts for measurement; these are not browser heap totals.

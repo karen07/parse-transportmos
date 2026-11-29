@@ -199,6 +199,10 @@ def build_pedestrian_graph(source_path, stops, origin, limit_m):
         exterior_parents=exterior_parents,
         exterior_roots=exterior_roots,
         direct_access=direct_access,
+        station_edges=(
+            edge for i, edge in enumerate(ways.edges) if i not in ways.exterior_edges
+        ),
+        street_anchors=street_anchors,
     )
     facility_link_audit = add_station_facility_fallback(
         graph, stops, entrances, facility_stops, direct_access=direct_access

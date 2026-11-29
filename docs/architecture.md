@@ -56,6 +56,7 @@ Derived indexes may be rebuilt from compact data when sending them costs more.
 | `routing/reachability.js` | Shared sync/async round loop and complete-round cache |
 | `routing/coverage.js` | Multi-source walking coverage and serialized tier jobs |
 | `rendering/coverage.js` | Coverage viewport, masks and one frame scheduler |
+| `rendering/edge-queue.js` | Chunked Uint32 coverage edge queue |
 | `routing/itinerary-order.js` | Presentation itinerary ordering |
 | `routing/raptor-labels.js` | Bounded labels, dominance and path pruning |
 | `rendering/detail.js` | Zoom interpolation and grid ring traversal |
@@ -96,7 +97,7 @@ unresponsive interaction. This is a measurement target, not a verified SLA.
 Keep existing compact arrays, bounded caches and binary encoding while they
 provide material benefit. Additional graph or rendering optimizations require measured user benefit.
 
-## From click to pixels (0.21.0)
+## From click to pixels (0.22.0)
 
 1. `routes.js#scheduleRender` captures the generation and snaps the origin.
 1. `routing/coverage.js` begins the small origin tier; `routing/walking.js`

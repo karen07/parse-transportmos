@@ -1,3 +1,59 @@
+# Checkpoint: v0.25.0 final RAPTOR round
+
+Baseline: v0.24.0-flat. Optimize only round index 2: reuse immutable
+completed-leg evidence keys, avoid temporary leg arrays, and fast-path
+empty or dominated singleton onboard buckets and new evidence buckets.
+Keep path alternatives, queue order, dominance tolerances, caps, callback
+order and complete-round cache behavior. No graph/wire or rendering change.
+VERIFY: inner fast suite passed on Node.js 22.16.0 (42/43 Python tests;
+pyosmium unavailable), including JS/Worker and new exact v0.24.0 trace test.
+An alternating local before/after synthetic benchmark with 24 overlapping
+routes, 80 stops and 240 transfer arcs, 4 warmups and 10 measured runs per
+version gave final-round median 18.48 -> 12.94 ms (including callbacks).
+All trace digests matched. Not a Moscow or browser speed measurement.
+Docker, full browser and Moscow performance remain unverified. Existing
+compatible network data can be reused via --refresh-web-assets.
+Coverage PARTIAL.
+
+# Checkpoint: v0.24.0 bounded rendering and route intervals
+
+Baseline: v0.23.0-flat. Chunked Uint32 render queues; capacity/deadline-bounded
+GPU batches; optional unambiguous OSM intervals shared by Worker and fallback.
+Startup benchmark now measures production compact topology and grid. No wire
+version change. Ordinary full rebuild required to obtain interval metadata;
+asset refresh alone preserves old timing data.
+VERIFY: inner fast suite passed (42/43 Python tests, pyosmium unavailable),
+all JS, offline fixture and persistent Worker checks. Startup benchmark ran
+on the small fixture. Moscow performance, real GPU, Docker and full browser
+acceptance remain unverified. Persistent GPU geometry, offline graph/index
+serialization, full SoA, detailed station elevation and timetable modeling
+remain open. Coverage PARTIAL.
+
+# Checkpoint: v0.23.0 station access
+
+Baseline: v0.22.0-flat. Preserve mapped platform access and add only missing
+associated usable doors, respecting entry/exit roles and mapped internal
+directionality. Endpoint-only terminals retain the original boarding anchor.
+Station entrance audit is included in the build report. Full walking and
+transfer rebuild required; no wire change. Five new regression cases.
+VERIFY: inner fast suite passed: 40/41 Python tests (pyosmium unavailable),
+all JS, offline fixture and persistent Worker checks.
+Full Moscow build, pyosmium parser and browser remain unverified.
+Coverage PARTIAL.
+
+# Checkpoint: v0.22.0 responsiveness
+
+Baseline: v0.21.0-flat. User profiles showed 143/390 ms long tasks.
+Bounded Worker evidence messages replace a monolithic clone and decode;
+viewport edge IDs are reused between tiers; evidence filtering yields.
+Per-tier composition milestones, Worker phases and long-task intervals
+are exposed in the existing diagnostic report. Binary format unchanged.
+VERIFY: inner fast suite on Node.js 22.16.0, 35/36 Python tests (pyosmium
+unavailable), JS regression and offline fixture Worker integration passed.
+Multi-message evidence, stale generation rejection and viewport reuse tests
+passed. Browser speedup, real GPU and Docker remain unverified. No new OSM
+build required. Coverage PARTIAL.
+
 # Checkpoint: v0.21.0 runtime topology and Worker
 
 Baseline: v0.21.0-preview.1. Runtime compact chain topology preserves original

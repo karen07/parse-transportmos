@@ -35,7 +35,7 @@ transport reachability must not depend on viewport or theme.
 The client uses a bounded RAPTOR-style model of three boarding rounds (zero,
 one, two transfers). The user controls active modes, pedestrian time, maximum
 transfers and total estimated travel time. Respect stop boarding/alighting
-roles and direction continuity. The model uses fixed mode speeds, boarding
+roles and direction continuity. The model uses fixed mode speeds, estimated boarding
 waits and stop delays; no timetable is consulted. Labels are bounded, so the
 model does not guarantee exhaustive optimal alternatives. Label dominance and
 pruning live in `routing/raptor-labels.js`; round traversal and transfer expansion
@@ -48,6 +48,12 @@ valid substitute for dominance. Search dominance uses numerical tolerance
 only; presentation ordering can still use preference and display tolerances.
 The finite per-bucket caps can discard useful labels on highly branching
 networks, so exact global optimality remains outside the contract.
+
+The final boarding round (index 2) may cache immutable completed-leg path
+keys and bypass empty label/evidence bucket work. Preserve queue order, exact
+path keys, dominance, finite caps, evidence and ride-edge callbacks; do not
+collapse alternative paths solely because no subsequent boarding is needed.
+The first two rounds retain their existing behavior.
 
 Do not merge reachable route intervals across an uncovered edge. Two intervals
 may merge when they overlap or share an endpoint. The route list and drawn
@@ -91,7 +97,7 @@ Observed constants: `web/routes.js` (application initialization),
 | train | 850 | 8 | 1.08 |
 
 Ride time = distance/speed + 0.35 min per traversed stop edge + terminal
-minutes. A boarding adds its mode wait; walking uses configured m/min.
+minutes. A boarding adds its estimated wait; walking uses configured m/min.
 Presentation generalized time adds 0.8 times walking minutes to elapsed time.
 Search caps: 6 onboard labels per key, 4 transfer labels per last-route bucket,
 24 per transfer stop, 4 evidence per path; display at most 8 alternatives.
@@ -156,3 +162,19 @@ cancel older work and stale messages cannot paint. A synchronous local router
 is a fallback for failed Worker setup or explicit diagnostic use; its CSR is
 allocated only on demand. The renderer retains original geometry, not a
 second routing CSR during the normal interactive path.
+
+Completed evidence crosses the Worker boundary in bounded batches of path
+buckets. The client reconstructs direction references incrementally; only the
+final message commits the complete context. Cancelled generations discard all
+partial evidence. Progressive event order and routing semantics are unchanged.
+
+## Route interval estimates
+
+An unconditional OSM route relation interval may refine the boarding wait.
+Accept plain integer minutes or HH:MM (hours and minutes), from 1 to 180
+minutes inclusive. Ignore conditional or ambiguous intervals. A route key
+uses half the interval only when all its retained directions have the same
+valid interval. Otherwise retain the mode default. This is a uniform-arrival
+expectation, not a timetable; it does not change walking costs or ride speeds.
+The Worker and main-thread fallback share one waiting-time function. Existing
+resources without this optional metadata keep their previous behavior.

@@ -29,6 +29,7 @@ try {
     });
     assert.equal(ready.engine, true);
     const data = ready.data;
+    assert.equal(data.routes['bus:1'].interval_minutes, 12);
     assert.equal(data.walking.offsets, undefined);
     assert(data.walking.nodeXY.length > 0 && data.walking.edgeAB.length > 0);
     const adapter = {

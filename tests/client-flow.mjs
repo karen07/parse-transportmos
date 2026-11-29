@@ -1,6 +1,60 @@
 import assert from 'node:assert/strict';
 import { createReachabilitySearch } from '../web/routing/reachability.js';
 import { createCoverageRenderer } from '../web/rendering/coverage.js';
+import { directionCodec } from '../web/routing/engine-wire.js';
+import { createEngineClient } from '../web/routing/engine-client.js';
+
+// Bounded evidence messages preserve direction identity and map order. A partial
+// reply is never committed, including cancellation between chunks.
+{
+    const direction = { stops: [0, 1] };
+    const routes = { bus: { directions: [direction] } };
+    const codec = directionCodec(routes);
+    const candidate = { totalMinutes: 1, leg1: { direction, parts: [{ direction }] } };
+    const evidence = [
+        new Map([
+            [0, new Map()],
+            [
+                1,
+                new Map([
+                    ...Array.from({ length: 300 }, (_, i) => ['p' + i, [candidate]]),
+                    ['empty', []],
+                ]),
+            ],
+        ]),
+        new Map(),
+        new Map(),
+    ];
+    const batches = [...codec.evidenceBatches(evidence)];
+    assert.equal(batches.length, 3);
+    assert(batches.every((batch) => batch.length <= 128));
+    const listeners = new Map();
+    const sent = [];
+    const client = createEngineClient(
+        {
+            postMessage: (m) => sent.push(m),
+            terminate() {},
+            addEventListener: (name, cb) => listeners.set(name, cb),
+        },
+        routes,
+    );
+    const emit = (data) => listeners.get('message')({ data });
+    const first = client.search({}, 1, {});
+    const id = sent.at(-1).id;
+    emit({ type: 'engine-evidence', token: 1, id, rounds: 3, entries: batches[0] });
+    client.begin(2);
+    assert.equal(await first, null);
+    const second = client.search({}, 2, {});
+    const nextId = sent.at(-1).id;
+    emit({ type: 'engine-result', token: 1, id, value: { evidenceRounds: 3 } });
+    for (const entries of batches)
+        emit({ type: 'engine-evidence', token: 2, id: nextId, rounds: 3, entries });
+    emit({ type: 'engine-result', token: 2, id: nextId, value: { evidenceRounds: 3 } });
+    const result = await second;
+    assert.deepEqual(result.evidence, evidence);
+    assert.equal(result.evidence[0].get(1).get('p0')[0].leg1.direction, direction);
+    assert.equal(result.evidence[0].get(1).get('p0')[0].leg1.parts[0].direction, direction);
+}
 
 // Both entry points share round lifetime and do not publish incomplete rounds.
 {
@@ -131,7 +185,19 @@ import { createCoverageRenderer } from '../web/rendering/coverage.js';
         edgeLengths: Float64Array.from([50]),
         edgeDirs: Uint8Array.from([1]),
     };
-    const grid = { minX: 0, maxX: 0, minY: 0, maxY: 0, dense: true, get: () => [0] };
+    let gridReads = 0;
+    const grid = {
+        minX: 0,
+        maxX: 0,
+        minY: 0,
+        maxY: 0,
+        dense: true,
+        get: () => {
+            gridReads++;
+            return [0];
+        },
+    };
+    const milestones = [];
     const noop = () => {};
     const renderer = createCoverageRenderer({
         map,
@@ -150,6 +216,7 @@ import { createCoverageRenderer } from '../web/rendering/coverage.js';
         onPaint: noop,
         onComposite: noop,
         onTinySkipped: noop,
+        onTierMetric: (tier, metric) => milestones.push([tier, metric]),
         checkRenderIdle: noop,
     });
     const drain = () => {
@@ -178,6 +245,15 @@ import { createCoverageRenderer } from '../web/rendering/coverage.js';
     drain();
     assert.deepEqual(renderer.snapshot().walkingLines, [1, 0, 0, 1]);
     assert.equal(renderer.pending(), false);
+    const reads = gridReads;
+    state.ready[1] = true;
+    renderer.tierReady();
+    drain();
+    assert.equal(gridReads, reads);
+    assert.equal(renderer.snapshot().viewportReuses, 1);
+    assert.deepEqual(renderer.snapshot().walkingLines, [1, 1, 0, 1]);
+    assert(milestones.some(([tier, metric]) => tier === 1 && metric === 'firstCompositeMs'));
+    assert(milestones.some(([tier, metric]) => tier === 1 && metric === 'completeCompositeMs'));
     renderer.onZoomStart();
     assert.equal(canvases[0].style.visibility, 'hidden');
     renderer.onZoomEnd();
@@ -186,6 +262,7 @@ import { createCoverageRenderer } from '../web/rendering/coverage.js';
     assert.equal(callbacks.size, 1);
     drain();
     assert.equal(canvases[0].style.visibility, 'visible');
+    assert(gridReads > reads);
     assert.deepEqual(renderer.snapshot().walkingPaintPending, [0, 0, 0, 0]);
     assert.equal(renderer.pending(), false);
     renderer.clear();

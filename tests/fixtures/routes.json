@@ -77,6 +77,7 @@
             "properties": {
                 "feature_type": "route",
                 "route_key": "bus:1",
+                "interval": "12",
                 "relation_id": 1,
                 "mode": "bus",
                 "route": "bus",

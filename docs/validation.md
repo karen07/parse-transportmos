@@ -47,6 +47,7 @@ needed. Cache fingerprints are implementation-specific, not migration versions.
 | Disjoint route intervals | Uncovered intermediate edge is not merged |
 | Repeated route geometry | No invalid geometry crossing or wrong direction |
 | Cancelled RAPTOR round | No partially committed result |
+| Final RAPTOR round optimization | Exact baseline evidence, callbacks and pruning counts |
 | Hidden route/stop layers | No endless pending profile; show on zoom |
 | Map moving during calculation | Cancel stale painting without losing results |
 | Boot preview | Network graph not downloaded until opened |
@@ -247,3 +248,42 @@ These are representation and equivalence measurements, not end-to-end speed
 benchmarks or a new OSM compilation. No actual WebGL2 context or HTTP browser
 navigation was available. GPU output, Safari, Docker and full Moscow rebuild
 remain acceptance gates.
+
+## 0.22.0 responsiveness
+
+Verify streamed evidence equality, round order and cancellation with the real
+Worker fixture. Verify viewport reuse and invalidation with renderer tests.
+Compare identical coordinates, modes, zoom, viewport and travel budget with
+0.21.0; inspect tier milestones, Worker phases and long-task durations. No
+speedup is assumed until measured in the target browser.
+
+## 0.23.0 station entrances
+
+Regression cases cover existing mapped access plus missing station doors,
+independent platform and entrance candidate lists, directed entrance roles,
+known internal one-way paths, disconnected doors, street-only connectivity,
+long estimated links and terminal-only transfer semantics. Rebuild walking
+and transfers to apply the policy; TMAPBIN1 remains unchanged. Inspect
+`station_entrance_audit` in `--report-json` output. Mapped status describes
+internal graph connectivity, not a verified platform-to-door travel time.
+Full Moscow compilation, pyosmium parser and browser acceptance remain open.
+
+## 0.24.0 bounded rendering and interval estimates
+
+Check interval parsing, agreement across directions, binary/Worker metadata and shared waiting-time
+policy. Check chunk boundaries and queue reset, and retain the renderer flow
+regression. Startup benchmark measures decode, validation and compact CSR,
+then the production spatial grid. Compare saved browser profiles only with
+matching settings, graph, camera zoom and renderer. Browser performance and
+actual GPU output are acceptance requirements, not inferred from unit tests.
+
+## 0.25.0 final RAPTOR round
+
+`tests/raptor-final-round.mjs` compares exact evidence paths, callback order
+and pruning counts for all three rounds against a v0.24.0 trace. The dense
+fixture includes competing labels, role restrictions and estimated transfers.
+A local paired Node.js 22.16.0 benchmark of the same fixture gave a final-round
+median of 18.48 ms before and 12.94 ms after (10 measured runs per version,
+4 warmups, alternating order, callbacks recorded). This is not a Moscow or
+browser speed measurement; compare the same origin and settings in the
+production profile. No data rebuild is required.
