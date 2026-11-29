@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 
 from transport_map.station_access import (
+    add_station_access_links,
     attach_stops_to_walk_graph,
     station_platform_graph_nodes,
 )
@@ -145,6 +146,144 @@ class ProvenanceTests(unittest.TestCase):
 
 
 class StationQualityTests(unittest.TestCase):
+    def test_multiple_doors_preserve_mapped_path_and_no_street_shortcut(self):
+        stop = {
+            "id": "n1",
+            "name": "Metro",
+            "x": 0,
+            "y": 0,
+            "modes": ["metro"],
+            "walk_node": 0,
+        }
+        # Door 10 already has a long mapped internal path. Door 20 has
+        # only street access; 30 is exit-only and 40 is entry-only.
+        graph = {
+            "nodes": [[0, 0], [50, 0], [100, 0], [300, 0], [400, 0], [500, 0]],
+            "edges": [[0, 1, 300, 11], [1, 2, 150, 11]],
+        }
+        collector = StationEntranceCollector([stop], (37.6, 55.75))
+        collector.access["n1"] = {
+            10: (100, 0, 11),
+            20: (300, 0, 11),
+            30: (400, 0, 12),
+            40: (500, 0, 13),
+            50: (600, 0, 11),
+            60: (0, 0, 0),
+        }
+        doors = [
+            {"entrance_id": ident, "walk_node": node}
+            for ident, node in ((10, 2), (20, 3), (30, 4), (40, 5), (60, 0))
+        ]
+        add_station_access_links(
+            graph, [stop], collector, doors, direct_access=([1] * 6, [1] * 6)
+        )
+        hub = stop["walk_node"]
+        self.assertEqual(graph["terminal_nodes"], [hub])
+        self.assertIn([hub, 0, 0, 11], graph["edges"])
+        self.assertNotIn([hub, 2, 150, 11], graph["edges"])
+        self.assertIn([hub, 3, 350, 11], graph["edges"])
+        self.assertIn([hub, 4, 450, 12], graph["edges"])
+        self.assertIn([hub, 5, 550, 13], graph["edges"])
+        result = build_walk_transfers(
+            graph, [{"walk_node": i} for i in range(len(graph["nodes"]))], 1200
+        )
+        rows = [
+            dict(zip(result["to"][a:b], result["meters"][a:b]))
+            for a, b in zip(result["offsets"], result["offsets"][1:])
+        ]
+        self.assertEqual(rows[hub][2], 450)
+        self.assertEqual(rows[2][hub], 450)
+        self.assertEqual(rows[hub][3], 350)
+        self.assertEqual(rows[hub][4], 450)
+        self.assertNotIn(5, rows[hub])
+        self.assertNotIn(hub, rows[4])
+        self.assertNotIn(3, rows[2])
+        self.assertNotIn(4, rows[5])
+        audit = graph["station_entrance_audit"]
+        self.assertEqual(audit["counts"]["stops_with_multiple_exits"], 1)
+        records = {row["id"]: row for row in audit["stations"][0]["entrances"]}
+        self.assertEqual(records[10]["exit"], "mapped")
+        self.assertEqual(records[30]["entry"], "not_allowed")
+        self.assertEqual(records[50]["exit"], "unattached")
+        self.assertEqual(records[60]["exit"], "not_allowed")
+
+    def test_platform_and_door_candidates_are_independent(self):
+        stop = {"id": "n1", "x": 0, "y": 0, "walk_node": -1, "modes": ["metro"]}
+        graph = {"nodes": [[0, 0], [100, 0], [300, 0]], "edges": [[0, 1, 150, 11]]}
+        collector = StationEntranceCollector([stop], (37.6, 55.75))
+        collector.access["n1"] = {10: (100, 0, 11), 20: (300, 0, 11)}
+        collector.platform_access["n1"] = {"n99": "platform"}
+        add_station_access_links(
+            graph,
+            [stop],
+            collector,
+            [{"entrance_id": 10, "walk_node": 1}, {"entrance_id": 20, "walk_node": 2}],
+            osm_node_index={99: 0},
+            exterior_parents=[0, 0, 2],
+            exterior_roots={0, 2},
+            direct_access=([1, 1, 1], [1, 1, 1]),
+        )
+        self.assertIn([3, 0, 100, 11], graph["edges"])
+        self.assertIn([3, 2, 350, 11], graph["edges"])
+        rows = graph["station_entrance_audit"]["stations"][0]["entrances"]
+        self.assertEqual([row["exit"] for row in rows], ["mapped", "estimated"])
+
+    def test_mapped_one_way_door_does_not_get_reverse_estimate(self):
+        stop = {"id": "n1", "x": 0, "y": 0, "walk_node": 0, "modes": ["metro"]}
+        graph = {"nodes": [[0, 0], [100, 0]], "edges": [[0, 1, 180, 12]]}
+        collector = StationEntranceCollector([stop], (37.6, 55.75))
+        collector.access["n1"] = {10: (100, 0, 11)}
+        add_station_access_links(
+            graph,
+            [stop],
+            collector,
+            [{"entrance_id": 10, "walk_node": 1}],
+            direct_access=([1, 1], [1, 1]),
+        )
+        self.assertEqual(stop["walk_node"], 0)
+        self.assertNotIn("terminal_nodes", graph)
+        self.assertEqual(graph["edges"], [[0, 1, 180, 12]])
+        row = graph["station_entrance_audit"]["stations"][0]["entrances"][0]
+        self.assertEqual(row["entry"], "internal_direction_blocked")
+        self.assertEqual(row["exit"], "mapped")
+
+    def test_all_estimated_entrances_and_no_distance_cap(self):
+        stop = {"id": "n1", "x": 0, "y": 0, "walk_node": -1, "modes": ["metro"]}
+        bus = {"id": "n2", "x": 0, "y": 0, "walk_node": 0, "modes": ["bus"]}
+        graph = {"nodes": [[100, 0], [800, 0], [400, 0]], "edges": []}
+        collector = StationEntranceCollector([stop, bus], (37.6, 55.75))
+        collector.access["n1"] = {10: (100, 0, 11), 20: (800, 0, 11), 30: (400, 0, 11)}
+        doors = [
+            {"entrance_id": ident, "walk_node": i}
+            for i, ident in enumerate((10, 20, 30))
+        ]
+        add_station_access_links(
+            graph, [stop, bus], collector, doors, direct_access=([1, 0, 0], [1, 1, 0])
+        )
+        self.assertEqual(graph["edges"], [[3, 0, 150, 11], [3, 1, 850, 12]])
+        self.assertNotIn("station_access_kind", bus)
+        row = graph["station_entrance_audit"]["stations"][0]["entrances"][2]
+        self.assertEqual(row["exit"], "street_unreachable")
+
+    def test_outdoor_streets_do_not_count_as_internal_connection(self):
+        stop = {"id": "n1", "x": 0, "y": 0, "walk_node": 0, "modes": ["metro"]}
+        graph = {
+            "nodes": [[0, 0], [100, 0], [200, 0]],
+            "edges": [[0, 1, 100, 1], [1, 2, 100, 1]],
+        }
+        collector = StationEntranceCollector([stop], (37.6, 55.75))
+        collector.access["n1"] = {10: (200, 0, 11)}
+        add_station_access_links(
+            graph,
+            [stop],
+            collector,
+            [{"entrance_id": 10, "walk_node": 2}],
+            station_edges=[],
+            street_anchors=[1, 1, 1],
+        )
+        self.assertIn([3, 2, 250, 11], graph["edges"])
+        self.assertIn([3, 0, 0, 11], graph["edges"])
+
     def test_same_platform_has_distinct_entry_and_exit_anchors(self):
         result = station_platform_graph_nodes(
             "w5",

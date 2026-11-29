@@ -55,8 +55,8 @@ required even if both connectors are bidirectional.
 
 ## Station attachment policy
 
-Preserve an existing bidirectionally reachable mapped attachment. Exact
-stop_area membership supersedes name-only matches to other areas. Select the
+Preserve an existing reachable mapped attachment, including when extra
+entrances require an endpoint-only hub. Exact stop_area membership supersedes name-only matches to other areas. Select the
 nearest reachable vertex of the selected platform separately for entry and exit.
 Contradictory paired PTv2 roles grant neither boarding nor alighting; through
 travel remains possible. A contradictory entrance tag and relation role grants
@@ -138,11 +138,26 @@ See `tests/test_osm_quality.py` for level, obstacle, platform and estimate check
 
 ## Station cost and evidence limits
 
-Observed `station_access.py#add_station_access_links`: preserve an existing
-bidirectional mapped node. For usable entrance/platform candidates, intersect
-roles with directed street reachability, combine direction evidence per
-(node, source), preserve a one-sided mapped anchor when creating a hub.
-Estimated hub cost = round(max(100,min(650,chord+50)),1) meters.
+`station_access.py#add_station_access_links` evaluates every associated entrance,
+including when the boarding node already has both street directions. A known
+internal path from a usable mapped boarding anchor takes precedence over an
+estimated connector. Internal evidence uses the pre-hub graph without outdoor
+street edges; traversal stops at exterior street anchors other than its root.
+A weak internal connection without a permitted directed path does not authorize
+an estimated reverse passage. Ordinary mapped paths remain intact. If additional
+usable entrances need estimates, create an endpoint-only hub and link its exact
+existing boarding node with a zero-cost identity connector in the previously
+reachable directions. A fully mapped stop without new links needs no hub.
+For other usable entrance/platform candidates, intersect roles with directed
+street reachability. Estimated hub cost = round(max(100,chord+50),1) meters;
+there is no cap that could make a long link shorter than its chord.
+Entry and exit are evaluated independently, not assumed symmetric. Mapped
+stairs, corridors and platform geometry retain their graph weights. Separate
+vertical travel times and verified entrance-to-platform timing are unavailable;
+the graph still uses planar walking distances and an estimated access penalty.
+`station_entrance_audit` is build-only, with per-stop and per-entrance directional
+status, estimated weights, and aggregate counts. Association is not proof of
+physical public access.
 `match_station_facility_anchors`: mcc/mcd/train only, ground-level same canonical
 name within 30 m; a unique explicit facility member may extend to 150 m;
 reject two candidates within 5 m of each other in distance. Facility fallback

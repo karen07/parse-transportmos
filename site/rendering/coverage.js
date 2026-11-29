@@ -1,4 +1,5 @@
 import { createCoverageGPU } from './coverage-gpu.js';
+import { createEdgeQueue } from './edge-queue.js';
 import { bitset, hasBit, setBit } from '../routing/bitset.js';
 import { coverageWidthForZoom, coverageRingSpans } from './detail.js';
 import { WALK_GRID_METERS } from '../routing/walking.js';
@@ -21,6 +22,7 @@ export function createCoverageRenderer({
     onPaint,
     onComposite,
     onTinySkipped,
+    onTierMetric = () => {},
     checkRenderIdle,
     useGPU = false,
 }) {
@@ -71,9 +73,18 @@ export function createCoverageRenderer({
     const coverageCursor = [0, 0, 0, 0];
     // The wave stores per-vertex best budgets. Canvas queues only visible edge IDs.
     let coverageState = null;
-    const coverageViewEdges = [[], [], [], []];
+    const coverageViewEdges = Array.from({ length: 4 }, createEdgeQueue);
     let coverageViewIterator = null;
     const coverageIndexed = [false, false, false, false];
+    const coverageIndexDone = [false, false, false, false];
+    const coverageTierDirty = [false, false, false, false];
+    const coverageTierComplete = [false, false, false, false];
+    let viewportIds = null;
+    let viewportCount = 0;
+    let viewportCached = false;
+    let viewportReuses = 0;
+    let gpuBatches = 0;
+    let indexTiers = [];
     let coverageBounds = null;
     let coverageWorldSize = 1;
     let coverageWorldOffsetX = 0;
@@ -137,6 +148,32 @@ export function createCoverageRenderer({
     // Reconstruct a viewport from settled wave state, never from all-city strokes.
     function* rebuildCoverageViewSteps(tiers) {
         if (!coverageState || !getGrid()) return;
+        const originOnly = tiers.length === 1 && tiers[0] === 3;
+        function consider(id, a, b) {
+            for (const tier of tiers) {
+                const reached = coverageState.settled[tier];
+                if (
+                    hasBit(reached, a) ||
+                    hasBit(reached, b) ||
+                    (tier === 3 && coverageState.originInterval?.id === id)
+                ) {
+                    coverageViewEdges[tier].push(id);
+                }
+            }
+        }
+        if (!originOnly && viewportCached) {
+            viewportReuses++;
+            for (let i = 0; i < viewportCount; i++) {
+                if ((i & 2047) === 0) yield;
+                const id = viewportIds[i];
+                consider(id, walkEdgeAB[2 * id], walkEdgeAB[2 * id + 1]);
+            }
+            return;
+        }
+        if (!originOnly) {
+            viewportIds ??= new Uint32Array(walkEdges.length);
+            viewportCount = 0;
+        }
         const seen = bitset(walkEdges.length);
         const grid = getGrid();
         const bounds = coverageBounds;
@@ -147,7 +184,7 @@ export function createCoverageRenderer({
         // Each drawable edge touches a settled vertex or the snapped origin edge.
         // Its grid references include that vertex's cell, even outside the view.
         // For a small origin wave, visiting these cells avoids scanning the city.
-        if (tiers.length === 1 && tiers[0] === 3) {
+        if (originOnly) {
             const box = coverageState.originBounds;
             if (
                 box &&
@@ -156,7 +193,10 @@ export function createCoverageRenderer({
                 [x0, y0, x1, y1] = box;
             }
         }
-        if (x0 > x1 || y0 > y1) return;
+        if (x0 > x1 || y0 > y1) {
+            if (!originOnly) viewportCached = true;
+            return;
+        }
         let checked = 0;
         function* append(ids) {
             for (const id of ids) {
@@ -166,16 +206,8 @@ export function createCoverageRenderer({
                 const a = walkEdgeAB[2 * id],
                     b = walkEdgeAB[2 * id + 1];
                 if (!coverageEdgeInViewAB(a, b)) continue;
-                for (const tier of tiers) {
-                    const reached = coverageState.settled[tier];
-                    if (
-                        hasBit(reached, a) ||
-                        hasBit(reached, b) ||
-                        (tier === 3 && coverageState.originInterval?.id === id)
-                    ) {
-                        coverageViewEdges[tier].push(id);
-                    }
-                }
+                if (!originOnly) viewportIds[viewportCount++] = id;
+                consider(id, a, b);
             }
         }
         const xy = project(getPoint().lon, getPoint().lat);
@@ -210,6 +242,7 @@ export function createCoverageRenderer({
                 }
             }
         }
+        if (!originOnly) viewportCached = true;
     }
 
     function queueCoverageIndex(schedule = true) {
@@ -219,6 +252,7 @@ export function createCoverageRenderer({
         );
         if (!tiers.length) return;
         for (const tier of tiers) coverageIndexed[tier] = true;
+        indexTiers = tiers;
         coverageViewIterator = rebuildCoverageViewSteps(tiers);
         profilePhaseStart('Coverage viewport index');
         if (schedule) scheduleCoveragePaint();
@@ -303,8 +337,14 @@ export function createCoverageRenderer({
         cancelCoveragePaint();
         coverageViewIterator = null;
         coverageIndexed.fill(false);
+        coverageIndexDone.fill(false);
+        coverageTierDirty.fill(false);
+        coverageTierComplete.fill(false);
+        viewportCached = false;
+        viewportCount = 0;
+        indexTiers = [];
         coverageCursor.fill(0);
-        for (const entries of coverageViewEdges) entries.length = 0;
+        for (const entries of coverageViewEdges) entries.clear();
         clearCoveragePixels();
     }
 
@@ -331,6 +371,10 @@ export function createCoverageRenderer({
         ctx.restore();
         coverageMasksDirty = false;
         coverageCompositeCount++;
+        for (let tier = 0; tier < 4; tier++) {
+            if (coverageTierDirty[tier]) onTierMetric(tier, 'firstCompositeMs');
+            coverageTierDirty[tier] = false;
+        }
         return 1;
     }
 
@@ -346,16 +390,20 @@ export function createCoverageRenderer({
         let tinySkipped = 0;
         let drawn = 0;
         if (!gpu) ctx.beginPath();
-        while (position < ids.length && scanned < (gpu ? 8192 : 65536)) {
+        while (
+            position < ids.length &&
+            scanned < 65536 &&
+            (!gpu || drawn * 4 + 12 <= gpuSegments.length)
+        ) {
             if ((scanned & 255) === 0 && performance.now() >= deadline) break;
-            const id = ids[position++];
+            const id = ids.at(position++);
             scanned++;
             const length = walkEdgeLengths[id],
                 direction = walkEdgeDirs[id];
             if (length <= 0 || direction === 5 || direction >= 10) continue;
             const a = walkEdgeAB[2 * id],
                 b = walkEdgeAB[2 * id + 1];
-            if (!coverageEdgeInViewAB(a, b)) continue;
+            // The viewport queue already excluded offscreen edges.
             const left =
                 direction === 3 || !hasBit(settled, a)
                     ? 0
@@ -418,6 +466,7 @@ export function createCoverageRenderer({
             if (gpu) {
                 let success = false;
                 try {
+                    gpuBatches++;
                     success = gpu.draw(
                         ctx,
                         gpuSegments,
@@ -440,6 +489,7 @@ export function createCoverageRenderer({
                 }
             } else ctx.stroke();
             coverageMasksDirty = true;
+            coverageTierDirty[tier] = true;
         }
         coverageCursor[tier] = position;
         onTinySkipped(tinySkipped);
@@ -470,6 +520,10 @@ export function createCoverageRenderer({
             while (performance.now() < indexDeadline) {
                 if (coverageViewIterator.next().done) {
                     coverageViewIterator = null;
+                    for (const tier of indexTiers) {
+                        coverageIndexDone[tier] = true;
+                        onTierMetric(tier, 'indexDoneMs');
+                    }
                     profilePhaseEnd(
                         'Coverage viewport index',
                         'tier counts: ' + coverageViewEdges.map((items) => items.length).join(','),
@@ -506,6 +560,17 @@ export function createCoverageRenderer({
             coverageLastComposite = performance.now();
         }
         onComposite(performance.now() - compositeStart, composites);
+        for (let tier = 0; tier < 4; tier++) {
+            if (
+                !coverageTierComplete[tier] &&
+                coverageIndexDone[tier] &&
+                !coverageTierDirty[tier] &&
+                coverageCursor[tier] === coverageViewEdges[tier].length
+            ) {
+                coverageTierComplete[tier] = true;
+                onTierMetric(tier, 'completeCompositeMs');
+            }
+        }
         if (!hasUnpaintedCoverage()) {
             profilePhaseEnd('Coverage Canvas painting', 'fully composited');
         } else {
@@ -578,6 +643,8 @@ export function createCoverageRenderer({
         clear() {
             coverageState = null;
             coverageCompositeCount = 0;
+            viewportReuses = 0;
+            gpuBatches = 0;
             clearCoverageOverlay();
             if (redrawPending) scheduleCoveragePaint();
         },
@@ -595,6 +662,10 @@ export function createCoverageRenderer({
             ),
             dirtyCoverageTiles: coverageMasksDirty ? 1 : 0,
             coverageComposites: coverageCompositeCount,
+            viewportReuses,
+            gpuBatches,
+            coverageQueueBytes: coverageViewEdges.reduce((sum, q) => sum + q.bytes, 0),
+            viewportCacheBytes: viewportIds?.byteLength ?? 0,
             coverageBackend: gpu ? 'webgl2' : 'canvas2d',
         }),
         bytes: () =>

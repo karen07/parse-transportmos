@@ -170,7 +170,23 @@ export function createRaptorLabels({
 
     function addRaptorOnboardState(nodeLabels, queue, state) {
         const nodeKey = raptorOnboardNodeKey(state);
-        let bucket = nodeLabels.get(nodeKey) || [];
+        let bucket = nodeLabels.get(nodeKey);
+        const finalRound = state.transfersUsed === 2;
+        if (finalRound && !bucket && MAX_RAPTOR_ONBOARD_LABELS > 0) {
+            nodeLabels.set(nodeKey, [state]);
+            queue.push(state);
+            return true;
+        }
+        if (finalRound && bucket?.length === 1 && MAX_RAPTOR_ONBOARD_LABELS > 0) {
+            const current = bucket[0];
+            if (raptorOnboardDominates(current, state)) return false;
+            if (raptorOnboardDominates(state, current)) {
+                nodeLabels.set(nodeKey, [state]);
+                queue.push(state);
+                return true;
+            }
+        }
+        bucket = bucket || [];
 
         if (bucket.some((item) => raptorOnboardDominates(item, state))) {
             return false;
@@ -178,13 +194,23 @@ export function createRaptorLabels({
 
         bucket = bucket.filter((item) => !raptorOnboardDominates(state, item));
 
-        const pathKey = raptorOnboardPathKey(state);
-        const samePathIndex = bucket.findIndex(
-            (item) =>
+        // In the final round, only equal-metric labels need a path key.
+        let pathKey = finalRound ? undefined : raptorOnboardPathKey(state);
+        const samePathIndex = bucket.findIndex((item) => {
+            if (finalRound) {
+                if (
+                    Math.abs(item.elapsedMinutes - state.elapsedMinutes) > 1e-7 ||
+                    Math.abs(item.walkMeters - state.walkMeters) > 1e-7
+                )
+                    return false;
+                pathKey ??= raptorOnboardPathKey(state);
+            }
+            return (
                 raptorOnboardPathKey(item) === pathKey &&
                 Math.abs(item.elapsedMinutes - state.elapsedMinutes) <= 1e-7 &&
-                Math.abs(item.walkMeters - state.walkMeters) <= 1e-7,
-        );
+                Math.abs(item.walkMeters - state.walkMeters) <= 1e-7
+            );
+        });
 
         if (samePathIndex >= 0) {
             const current = bucket[samePathIndex];

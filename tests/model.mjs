@@ -292,3 +292,23 @@ assert.equal(pruned.transferSourceRoute, 1);
 capped.addRaptorTransferSource(cappedMap, 0, { walkMeters: 100, elapsedMinutes: 20, legs: [] });
 assert.equal(pruned.transferSourceRoute, 1);
 console.log('PASS: RAPTOR cap instrumentation');
+
+// Coverage queue chunk boundaries, clear and reuse; shared wait model.
+{
+    const { createEdgeQueue } = await import('../web/rendering/edge-queue.js');
+    const { estimatedBoardingWait } = await import('../web/routing/settings.js');
+    const q = createEdgeQueue();
+    for (let i = 0; i < 33000; i++) q.push(100000 + i);
+    assert.equal(q.length, 33000);
+    for (let i = 0; i < q.length; i++) assert.equal(q.at(i), 100000 + i);
+    assert.equal(q.bytes, 3 * 16384 * 4);
+    q.clear();
+    assert.equal(q.length, 0);
+    assert.equal(q.bytes, 0);
+    q.push(42);
+    assert.equal(q.at(0), 42);
+    assert.equal(estimatedBoardingWait({ mode: 'metro' }), 2.5);
+    assert.equal(estimatedBoardingWait({ mode: 'bus', interval_minutes: 11 }), 5.5);
+    assert.equal(estimatedBoardingWait({ mode: 'bus', interval_minutes: 0 }), 4);
+    assert.equal(estimatedBoardingWait({ mode: 'bus', interval_minutes: '12' }), 4);
+}

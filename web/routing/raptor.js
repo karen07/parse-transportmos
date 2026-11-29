@@ -124,8 +124,8 @@ export function createRaptorEngine({
     const estimatedTransferArcs = new Set(walkTransfers.estimatedArcs ?? []);
 
     function itineraryFromRaptorState(state) {
-        const legs = state.legs.concat([state.currentLeg]);
         const transferCount = state.transfersUsed;
+        const legs = transferCount === 2 ? state.legs : state.legs.concat([state.currentLeg]);
         const walkMinutes = state.walkMeters / WALK_SPEED_M_PER_MIN;
         const candidate = {
             type:
@@ -152,7 +152,7 @@ export function createRaptorEngine({
 
         if (transferCount >= 2) {
             const transfer = state.transfers[1];
-            candidate.leg3 = legs[2];
+            candidate.leg3 = state.currentLeg;
             candidate.secondTransferWalk = transfer.walkMeters;
             candidate.secondTransferEstimated = transfer.estimated;
             candidate.secondTransferAlightStopIndex = transfer.alightStopIndex;
@@ -204,23 +204,39 @@ export function createRaptorEngine({
         return result;
     }
 
-    function searchEvidencePathKey(candidate) {
-        return candidateLegs(candidate)
-            .map(
-                (leg) =>
-                    leg.routeKey +
-                    ':' +
-                    String(legStartStopIndex(leg)) +
-                    '-' +
-                    String(legEndStopIndex(leg)) +
-                    ':' +
-                    routeLegPathKey(leg),
-            )
-            .join('>');
+    function evidenceLegKey(leg) {
+        return (
+            leg.routeKey +
+            ':' +
+            String(legStartStopIndex(leg)) +
+            '-' +
+            String(legEndStopIndex(leg)) +
+            ':' +
+            routeLegPathKey(leg)
+        );
     }
 
-    function updateSearchEvidence(evidence, stopIndex, candidate) {
-        const pathKey = searchEvidencePathKey(candidate);
+    function searchEvidencePathKey(candidate) {
+        return candidateLegs(candidate).map(evidenceLegKey).join('>');
+    }
+
+    function completedEvidenceLegKey(keys, leg) {
+        let key = keys.get(leg);
+        if (key === undefined) {
+            key = evidenceLegKey(leg);
+            keys.set(leg, key);
+        }
+        return key;
+    }
+
+    function updateSearchEvidence(evidence, stopIndex, candidate, finalLegKeys = null) {
+        const pathKey = finalLegKeys
+            ? completedEvidenceLegKey(finalLegKeys, candidate.leg1) +
+              '>' +
+              completedEvidenceLegKey(finalLegKeys, candidate.leg2) +
+              '>' +
+              evidenceLegKey(candidate.leg3)
+            : searchEvidencePathKey(candidate);
         let byPath = evidence.get(stopIndex);
 
         if (!byPath) {
@@ -228,7 +244,12 @@ export function createRaptorEngine({
             evidence.set(stopIndex, byPath);
         }
 
-        let bucket = byPath.get(pathKey) || [];
+        let bucket = byPath.get(pathKey);
+        if (finalLegKeys && !bucket && MAX_EVIDENCE_PER_PATH > 0) {
+            byPath.set(pathKey, [candidate]);
+            return;
+        }
+        bucket = bucket || [];
 
         if (bucket.some((item) => itineraryDominates(item, candidate))) {
             return;
@@ -295,6 +316,7 @@ export function createRaptorEngine({
         const nodeLabels = seeded.nodeLabels;
         const queue = seeded.queue;
         const evidence = new Map();
+        const finalLegKeys = roundIndex === 2 ? new WeakMap() : null;
         let head = 0;
 
         while (head < queue.length) {
@@ -321,7 +343,7 @@ export function createRaptorEngine({
 
             if (state.currentLeg.rideStops > 0 && stopAllowsAlighting(state.direction, state.pos)) {
                 const candidate = itineraryFromRaptorState(state);
-                updateSearchEvidence(evidence, currentStopIndex, candidate);
+                updateSearchEvidence(evidence, currentStopIndex, candidate, finalLegKeys);
                 if (onEvidence) onEvidence(currentStopIndex, candidate, roundIndex);
             }
 

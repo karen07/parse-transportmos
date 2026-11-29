@@ -5,7 +5,7 @@ import { createRaptorEngine } from '../web/routing/raptor.js';
 import { createItineraryOrdering } from '../web/routing/itinerary-order.js';
 import { legParts, relationKey } from '../web/routing/legs.js';
 
-export function runCase(c, detailed = false) {
+export function runCase(c, detailed = false, trace = null) {
     const routes = Object.fromEntries(
         c.routes.map((r, i) => [
             String(i),
@@ -78,7 +78,33 @@ export function runCase(c, detailed = false) {
     let sources = engine.createInitialRaptorSources(nearby);
     const baseline = [];
     for (let round = 0; round < 3; ++round) {
-        const evidence = engine.scanRaptorRound(sources, round);
+        let evidence;
+        if (trace) {
+            const events = [];
+            const started = performance.now();
+            const iterator = engine.scanRaptorRoundSteps(
+                sources,
+                round,
+                (stop, candidate, tier) => events.push([stop, candidate, tier]),
+                (key, direction, pos, tier) =>
+                    events.push([key, relationKey(direction), pos, tier]),
+            );
+            while (true) {
+                const next = iterator.next();
+                if (next.done) {
+                    evidence = next.value;
+                    break;
+                }
+            }
+            trace.rounds.push({
+                ms: performance.now() - started,
+                events,
+                evidence: [...evidence].map(([stop, paths]) => [stop, [...paths]]),
+                pruned: { ...engine.pruned },
+            });
+        } else {
+            evidence = engine.scanRaptorRound(sources, round);
+        }
         baseline.push(evidence);
         sources = engine.buildRaptorTransferSources(evidence);
     }

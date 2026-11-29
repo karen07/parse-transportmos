@@ -2,7 +2,7 @@
 
 ## Identity and constraints
 
-Observed baseline: parse-transportmos 0.21.0, Python OSM compiler and static
+Observed baseline: parse-transportmos 0.25.0, Python OSM compiler and static
 browser application (native JS modules, Leaflet, MapLibre, Canvas). OSM topology
 and estimated speeds/waits, not a timetable or verified public accessibility.
 The network is limited by the MKAD polygon plus configured buffer and walking

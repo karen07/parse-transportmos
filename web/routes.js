@@ -23,10 +23,9 @@ import { createTravelMetrics, MODE_DISTANCE_FACTORS } from './routing/metrics.js
 import { createEngineClient } from './routing/engine-client.js';
 import {
     MODE_SPEEDS,
-    MODE_BOARDING_WAITS,
+    estimatedBoardingWait,
     BUS_SPEED_M_PER_MIN,
     STOP_DELAY_MIN,
-    BOARDING_WAIT_MIN,
     WALK_PREFERENCE_EXTRA,
     MAX_EVIDENCE_PER_PATH,
     RAPTOR_ROUNDS,
@@ -217,9 +216,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
     }
 
     function boardingWaitForRoute(routeKey) {
-        const route = routes[routeKey];
-        const mode = route ? route.mode || route.route : 'bus';
-        return MODE_BOARDING_WAITS[mode] ?? BOARDING_WAIT_MIN;
+        return estimatedBoardingWait(routes[routeKey]);
     }
 
     const TEXT = transportI18n.messages;
@@ -355,6 +352,9 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
             cpuMs: { ...p.cpu },
             frames: { ...p.frames },
             evidenceEvents: p.evidenceEvents,
+            tierTiming: p.tierTiming,
+            workerPhases: p.workerPhases,
+            workerEvidence: p.workerEvidence,
             raptorPruned: Object.fromEntries(
                 Object.entries(raptorPruned).map(([key, count]) => [
                     key,
@@ -411,7 +411,10 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
             if (p !== runProfile || p.finished || renderPending(p)) return;
             p.finished = true;
             clearInterval(p.timer);
-            if (p.longTaskObserver) p.longTaskObserver.disconnect();
+            if (p.longTaskObserver) {
+                recordLongTasks(p, p.longTaskObserver.takeRecords());
+                p.longTaskObserver.disconnect();
+            }
             if (!selectedRouteFocus && coverageRenderer.hasResult())
                 basePresentationKey = selectionKey();
             const report = {
@@ -430,6 +433,9 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
                 cpuMs: p.cpu,
                 frames: p.frames,
                 firstVisibleMs: p.firstVisible,
+                tierTiming: p.tierTiming,
+                workerPhases: p.workerPhases,
+                workerEvidence: p.workerEvidence,
                 final: profileSnapshot(p),
                 longTasks: p.longTasks,
             };
@@ -480,7 +486,13 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         const started = p.active[name];
         delete p.active[name];
         const elapsed = Math.round(performance.now() - started);
-        p.phases.push({ phase: name, wallMs: elapsed, details: details || '' });
+        p.phases.push({
+            phase: name,
+            startMs: Math.round(started - p.started),
+            endMs: profileElapsed(p),
+            wallMs: elapsed,
+            details: details || '',
+        });
         if (verboseProfile) console.info('[map] DONE', name, elapsed + ' ms', details || '');
         profileUpdateStatus(p);
     }
@@ -503,6 +515,27 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         runProfile = null;
     }
 
+    function profileTier(tier, metric) {
+        const p = runProfile;
+        if (!p || p.finished) return;
+        const name = ['direct', 'oneTransfer', 'twoTransfers', 'walking'][tier];
+        if (name) p.tierTiming[name][metric] ??= profileElapsed(p);
+    }
+
+    function recordLongTasks(p, entries) {
+        for (const entry of entries) {
+            if (entry.startTime < p.started) continue;
+            p.longTasks.count++;
+            p.longTasks.totalMs += entry.duration;
+            p.longTasks.maxMs = Math.max(p.longTasks.maxMs, entry.duration);
+            if (p.longTasks.entries.length < 100)
+                p.longTasks.entries.push({
+                    startMs: Math.round(entry.startTime - p.started),
+                    durationMs: entry.duration,
+                });
+        }
+    }
+
     function profileBegin(token) {
         const p = {
             token,
@@ -519,6 +552,11 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
             cpu: {},
             frames: {},
             evidenceEvents: 0,
+            tierTiming: Object.fromEntries(
+                ['direct', 'oneTransfer', 'twoTransfers', 'walking'].map((name) => [name, {}]),
+            ),
+            workerPhases: [],
+            workerEvidence: { batches: 0, buckets: 0, decodeMs: 0, maxBatchMs: 0 },
             prunedBefore: { ...raptorPruned },
             firstVisible: {},
             settings: {
@@ -529,7 +567,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
                 start: [selectedPoint.lat, selectedPoint.lon],
             },
             timer: null,
-            longTasks: { measured: false, count: 0, totalMs: 0, maxMs: 0 },
+            longTasks: { measured: false, count: 0, totalMs: 0, maxMs: 0, entries: [] },
             longTaskObserver: null,
         };
         runProfile = p;
@@ -540,12 +578,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         if (verboseProfile && typeof PerformanceObserver === 'function') {
             try {
                 p.longTaskObserver = new PerformanceObserver((list) => {
-                    for (const entry of list.getEntries()) {
-                        if (entry.startTime < p.started || p.finished) continue;
-                        p.longTasks.count++;
-                        p.longTasks.totalMs += entry.duration;
-                        p.longTasks.maxMs = Math.max(p.longTasks.maxMs, entry.duration);
-                    }
+                    if (!p.finished) recordLongTasks(p, list.getEntries());
                 });
                 p.longTaskObserver.observe({ entryTypes: ['longtask'] });
                 p.longTasks.measured = true;
@@ -1589,6 +1622,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         profilePhaseStart,
         profilePhaseEnd,
         checkRenderIdle,
+        onTierMetric: profileTier,
         onPaintStart() {
             if (
                 runProfile &&
@@ -1649,6 +1683,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
             token,
             isCurrent: () => token === renderGeneration,
             onTier: (tier) => {
+                profileTier(tier, 'waveReadyMs');
                 if (remote && tier === 3) {
                     const state = wave.state;
                     const bits = state.settled[tier];
@@ -3355,7 +3390,30 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
                             progress: Boolean(onEvidence || onRideEdge || onRoundDone),
                         },
                         token,
-                        { onEvidence, onRideEdge, onRoundDone },
+                        {
+                            onEvidence,
+                            onRideEdge,
+                            onRoundDone,
+                            onPhase(name, elapsed, details) {
+                                const p = runProfile;
+                                if (p && !p.finished && p.token === token)
+                                    p.workerPhases.push({
+                                        phase: name,
+                                        wallMs: Math.round(elapsed),
+                                        receivedMs: profileElapsed(p),
+                                        details,
+                                    });
+                            },
+                            onEvidenceBatch(count, elapsed) {
+                                const p = runProfile;
+                                if (!p || p.finished || p.token !== token) return;
+                                const stats = p.workerEvidence;
+                                stats.batches++;
+                                stats.buckets += count;
+                                stats.decodeMs += elapsed;
+                                stats.maxBatchMs = Math.max(stats.maxBatchMs, elapsed);
+                            },
+                        },
                     );
                     if (!result || token !== renderGeneration) return false;
                     cacheSetBounded(reachabilitySearchCache, key, result, REACHABILITY_CACHE_LIMIT);
@@ -3393,17 +3451,19 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
         return result !== null && token === renderGeneration;
     }
 
-    function filterEvidenceByTravelLimit(evidence) {
+    function* filterEvidenceByTravelLimit(evidence) {
         if (!Number.isFinite(maxTravelMinutes)) {
             return evidence;
         }
 
         const result = new Map();
 
+        let checked = 0;
         for (const [stopIndex, byPath] of evidence.entries()) {
             const filteredPaths = new Map();
 
             for (const [pathKey, bucket] of byPath.entries()) {
+                if ((++checked & 255) === 0) yield;
                 const filtered = bucket.filter(
                     (candidate) => candidate.totalMinutes <= maxTravelMinutes + 1e-7,
                 );
@@ -3434,11 +3494,11 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
 
         const search = ensureReachabilitySearch();
         const nearbyStops = search.nearbyStops;
-        const directEvidence = filterEvidenceByTravelLimit(search.evidence[0]);
+        const directEvidence = yield* filterEvidenceByTravelLimit(search.evidence[0]);
         const transferEvidence =
-            maxTransfers >= 1 ? filterEvidenceByTravelLimit(search.evidence[1]) : new Map();
+            maxTransfers >= 1 ? yield* filterEvidenceByTravelLimit(search.evidence[1]) : new Map();
         const twoTransferEvidence =
-            maxTransfers >= 2 ? filterEvidenceByTravelLimit(search.evidence[2]) : new Map();
+            maxTransfers >= 2 ? yield* filterEvidenceByTravelLimit(search.evidence[2]) : new Map();
         const directRoutes = new Set();
         const directDirectionIds = new Set();
 
@@ -3986,12 +4046,10 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
                 };
                 profilePhaseStart('Total transport routing');
                 if (
-                    !(await ensureReachabilitySearchAsync(
-                        token,
-                        onEvidence,
-                        onRideEdge,
-                        wave.closeTier,
-                    ))
+                    !(await ensureReachabilitySearchAsync(token, onEvidence, onRideEdge, (tier) => {
+                        profileTier(tier, 'roundReadyMs');
+                        wave.closeTier(tier);
+                    }))
                 )
                     return;
                 profilePhaseEnd('Total transport routing');

@@ -500,6 +500,7 @@ def main():
     report["estimated_transfer_arcs"] = len(index["walk_transfers"]["estimated_arcs"])
     report["rail_access_quality"] = walking.get("rail_access_quality", {})
     report["rail_directed_access"] = walking.get("rail_directed_access", {})
+    report["station_entrance_audit"] = walking.get("station_entrance_audit", {})
     geometry_edges = [
         edge
         for route in index["routes"].values()
@@ -525,6 +526,11 @@ def main():
             args.through_service_policy == "strict"
         ),
         "boarding_waits_are_fixed_estimates": True,
+        "osm_interval_minutes": {
+            key: route["interval_minutes"]
+            for key, route in sorted(index["routes"].items())
+            if "interval_minutes" in route
+        },
     }
     if args.report_json:
         report["rail_walking_components"] = audit_station_walk_components(

@@ -11,6 +11,7 @@ find web tests -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) \
 done
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 node --experimental-default-type=module tests/model.mjs
+node --experimental-default-type=module tests/raptor-final-round.mjs
 node --experimental-default-type=module tests/walking-property.mjs
 node --experimental-default-type=module tests/compact-graph.mjs
 node --experimental-default-type=module tests/coverage-wave.mjs

@@ -280,6 +280,11 @@ class RelationHandler(OsmiumSimpleHandler):
                 "mode": mode,
                 "ref": ref,
                 "network": relation.tags.get("network"),
+                "interval": (
+                    None
+                    if relation.tags.get("interval:conditional")
+                    else relation.tags.get("interval")
+                ),
                 "from": relation.tags.get("from"),
                 "to": relation.tags.get("to"),
                 "roundtrip": relation.tags.get("roundtrip"),
@@ -1017,6 +1022,7 @@ def build_transport_data(transport_pbf, infer_rail_stops=False):
                         "ref": ref,
                         "network": network,
                         "relation_id": relation_id,
+                        "interval": route.get("interval"),
                         "from": route["from"],
                         "to": route["to"],
                         "roundtrip": route.get("roundtrip"),

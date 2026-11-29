@@ -15,6 +15,7 @@
         "rendering/coverage.js",
         "rendering/deferred-geometry.js",
         "rendering/detail.js",
+        "rendering/edge-queue.js",
         "rendering/geometry.js",
         "routes-config.json",
         "routes-data-worker.js",

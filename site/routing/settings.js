@@ -26,3 +26,12 @@ export const MAX_RAPTOR_ONBOARD_LABELS = 6;
 export const MAX_RAPTOR_TRANSFER_LABELS_PER_ROUTE = 4;
 export const MAX_RAPTOR_TRANSFER_LABELS_PER_STOP = 24;
 export const REACHABILITY_CACHE_LIMIT = 4;
+
+// Shared by the query Worker, local fallback and itinerary summaries.
+export function estimatedBoardingWait(route) {
+    const interval = route?.interval_minutes;
+    if (Number.isInteger(interval) && interval >= 1 && interval <= 180) {
+        return interval / 2;
+    }
+    return MODE_BOARDING_WAITS[route?.mode || route?.route] ?? BOARDING_WAIT_MIN;
+}
