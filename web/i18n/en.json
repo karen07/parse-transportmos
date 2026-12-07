@@ -125,6 +125,8 @@
         "bootUnpacking": "Unpacking gzip (running in a Web Worker)...",
         "bootTransferring": "Transferring binary graph buffers to the map...",
         "bootWaitingTiles": "Waiting for vector map tiles to become visible...",
+        "bootReadingCache": "READING CACHE",
+        "bootCachedGraph": "Using the locally cached transport graph...",
         "bootStartingDownload": "Starting download...",
         "bootPreviewDetail": "Loading screen preview / no transport data requested",
         "phasePreparing": "Preparing",

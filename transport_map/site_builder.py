@@ -18,6 +18,7 @@ from .binary_codec import (
 )
 from .common import PROJECT_VERSION
 from .i18n import load_catalogs, publish_catalogs, render_default, wrap_html_lines
+from .publication import binary_identity
 from .vendor import publish_vendor
 
 # Standalone HTML/CSS/JavaScript source
@@ -469,6 +470,8 @@ def build_html(
         },
         "data_file": data_filename,
         "geometry_file": geometry_filename,
+        "data_identity": binary_identity(output_path.with_name(data_filename)),
+        "geometry_identity": binary_identity(output_path.with_name(geometry_filename)),
         "data_worker_file": data_worker_filename,
         "maplibre_worker_file": maplibre_worker_filename,
         "vendor_files": vendor_files,
@@ -496,6 +499,8 @@ def build_html(
         "favicon.ico",
         "favicon-32.png",
         "apple-touch-icon.png",
+        "app-icon-192.png",
+        "app-icon-512.png",
     ):
         write_atomic_bytes(
             output_path.with_name(name), (icon_assets / name).read_bytes()
@@ -503,6 +508,27 @@ def build_html(
     write_atomic_bytes(
         output_path.with_name(config_filename),
         (json.dumps(config, ensure_ascii=True, indent=4) + "\n").encode("ascii"),
+    )
+    web_manifest = {
+        "name": "Moscow Transport Reachability Map",
+        "short_name": "Moscow Transport",
+        "start_url": "./" + quote(output_path.name),
+        "scope": "./",
+        "display": "standalone",
+        "background_color": "#ffffff",
+        "theme_color": "#ffffff",
+        "icons": [
+            {
+                "src": f"app-icon-{size}.png",
+                "sizes": f"{size}x{size}",
+                "type": "image/png",
+            }
+            for size in (192, 512)
+        ],
+    }
+    write_atomic_bytes(
+        output_path.with_name("manifest.webmanifest"),
+        (json.dumps(web_manifest, indent=4) + "\n").encode("ascii"),
     )
     static_assets = {
         js_filename: "routes.js",

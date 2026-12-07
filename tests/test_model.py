@@ -12,6 +12,7 @@ from transport_map import cli, site_builder
 from transport_map.osm_sources import source_signature
 from transport_map.pedestrian import directed_street_reachability
 from transport_map.publication import sha256_file, stage_publication
+from transport_map.release_metadata import write_release_metadata
 from transport_map.transfers import build_walk_transfers
 from transport_map.transport_index import conservative_geometry_edge_lengths
 from transport_map.vendor import verify_package
@@ -156,6 +157,14 @@ class PublicationTests(unittest.TestCase):
                 cli.main()
             refreshed = json.loads((site / "routes-config.json").read_text())
             self.assertEqual(config["data_file"], refreshed["data_file"])
+            self.assertEqual(config["data_identity"], refreshed["data_identity"])
+            self.assertEqual(
+                config["geometry_identity"], refreshed["geometry_identity"]
+            )
+            self.assertEqual(original, refreshed["data_identity"]["sha256"])
+            self.assertEqual(
+                original_geometry, refreshed["geometry_identity"]["sha256"]
+            )
             self.assertEqual(
                 original_geometry, sha256_file(site / refreshed["geometry_file"])
             )
@@ -199,12 +208,75 @@ class PublicationTests(unittest.TestCase):
                 "site_manifest_sha256",
                 json.loads((root / "build/build-manifest.json").read_text()),
             )
+            web_manifest_path = site / "manifest.webmanifest"
+            web_manifest = json.loads(web_manifest_path.read_text())
+            self.assertEqual(web_manifest["display"], "standalone")
+            self.assertEqual(web_manifest["start_url"], "./routes.html")
+            self.assertEqual(web_manifest["scope"], "./")
+            self.assertNotIn("id", web_manifest)
+            self.assertIn(
+                'rel="manifest" href="manifest.webmanifest"', output.read_text()
+            )
+            self.assertIn('name="apple-mobile-web-app-capable"', output.read_text())
+            self.assertIn("manifest.webmanifest", manifest["files"])
+            for icon in web_manifest["icons"]:
+                self.assertIn(icon["src"], manifest["files"])
+                self.assertTrue((site / icon["src"]).is_file())
+            valid_manifest = web_manifest_path.read_bytes()
+            web_manifest_path.unlink()
+            with self.assertRaises(ValueError):
+                stage_publication(site, root / "missing-web-manifest")
+            web_manifest["start_url"] = "/"
+            web_manifest_path.write_text(json.dumps(web_manifest))
+            with self.assertRaises(ValueError):
+                stage_publication(site, root / "invalid-web-manifest")
+            web_manifest_path.write_bytes(valid_manifest)
             target = root / "staged"
             stage_publication(site, target)
             self.assertEqual((target / "index.html").read_bytes(), output.read_bytes())
             self.assertFalse((target / "unrelated.txt").exists())
+            self.assertEqual(
+                (target / "manifest.webmanifest").read_bytes(), valid_manifest
+            )
+            config_path = site / "routes-config.json"
+            valid_config = config_path.read_bytes()
+            wrong = json.loads(valid_config)
+            wrong["data_identity"]["sha256"] = "0" * 64
+            config_path.write_text(json.dumps(wrong))
+            with self.assertRaisesRegex(ValueError, "resource identity"):
+                stage_publication(site, root / "invalid-hash")
+            config_path.write_bytes(valid_config)
             self.check_module_http(root, "site")
             self.check_module_http(root, "staged")
+            build = root / "build"
+            (build / "report.json").write_bytes((build / "audit.json").read_bytes())
+            env = {
+                "GITHUB_SHA": "a" * 40,
+                "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_REF": "refs/tags/v0.26.0",
+                "GITHUB_SERVER_URL": "https://github.com",
+                "GITHUB_RUN_ID": "123",
+                "GITHUB_RUN_ATTEMPT": "2",
+            }
+            write_release_metadata(build, target, env)
+            info = json.loads((target / "build-info.json").read_text())
+            self.assertEqual(info["commit"], env["GITHUB_SHA"])
+            self.assertEqual(
+                info["run_url"],
+                "https://github.com/owner/repo/actions/runs/123/attempts/2",
+            )
+            checksums = dict(
+                line.split("  ", 1)[::-1]
+                for line in (target / "SHA256SUMS").read_text().splitlines()
+            )
+            self.assertEqual(
+                checksums,
+                {
+                    path.relative_to(target).as_posix(): sha256_file(path)
+                    for path in target.rglob("*")
+                    if path.is_file() and path.name != "SHA256SUMS"
+                },
+            )
             catalog = site / "i18n/en.json"
             valid = catalog.read_bytes()
             catalog.write_bytes(b"not json")

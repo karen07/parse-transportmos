@@ -400,6 +400,7 @@ function loadTransportData(transportConfig) {
         };
         worker.postMessage({
             url: new URL(transportConfig.data_file, document.baseURI).href,
+            identity: transportConfig.data_identity,
             engineConfig: transportConfig,
         });
     });

@@ -114,3 +114,10 @@ No new runtime dependencies. The persistent data Worker owns query topology;
 geometry and completed coverage arrays transfer to the UI. Route metadata
 and transfers are shared by value with the UI for presentation and fallback.
 Local fallback builds its own adjacency only when required.
+
+## 0.26.0 release and browser storage boundary
+
+Required: official Pages builds use source-only Git checkout and CI tests;
+no generated site commits. Browser Cache Storage holds the two compressed
+binary resources independently; no Service Worker or routing backend.
+See [build operations](build-operations.md) and [binary format](binary-format.md).

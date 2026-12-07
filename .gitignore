@@ -1,4 +1,11 @@
 /build/
+/site/
 __pycache__/
 *.pyc
 /tests/.artifacts/
+
+/benchmark.json
+/venv/
+/.venv/
+/station-access.json
+/station-access.geojson

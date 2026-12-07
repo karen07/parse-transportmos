@@ -16,6 +16,7 @@ node --experimental-default-type=module tests/walking-property.mjs
 node --experimental-default-type=module tests/compact-graph.mjs
 node --experimental-default-type=module tests/coverage-wave.mjs
 node --experimental-default-type=module tests/client-flow.mjs
+node tests/binary-cache.cjs
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 python3 tests/build-fixture.py "$work" --offline

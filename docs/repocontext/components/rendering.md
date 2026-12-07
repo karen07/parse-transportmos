@@ -10,6 +10,14 @@ position or zoom. A target may be a point or a specific stop (see routing.md).
 Geolocation is a one-shot, user-triggered request with cancellation; callbacks
 from a superseded request are ignored. Approximate snap distance is visible.
 
+## Home Screen web app
+
+The HTML links the Web App Manifest and Apple touch icon, and requests
+standalone display on iOS, including legacy Apple capability metadata.
+Keep browser and standalone UI behavior identical, including the existing
+viewport safe-area handling, locale, theme and geolocation. Installation is
+user-triggered through the browser; it is not an offline mode or native binary.
+
 ## Browser recommendation
 
 Required: Safari receives a localized, nonblocking startup warning recommending
@@ -139,3 +147,22 @@ batches are bounded by actual segment capacity and the frame deadline, not
 by a smaller scanned-edge limit when most edges are rejected by tiny-cell
 filtering. Preserve order, clipping, and CPU fallback. Report queue bytes
 and GPU batch counts for measurement; these are not browser heap totals.
+
+## Privacy boundary
+
+The share URL contains selected coordinates, including user-triggered
+geolocation; sharing or opening it can expose those coordinates to recipients,
+browser history and the page server. GPS accuracy is not serialized. The app
+does not watch location or persist coordinates separately in localStorage.
+External tile providers receive the viewed area through tile requests.
+`web/page.html` sets the strict-origin referrer policy; it does not prevent
+the site origin itself from seeing a request URL. See `web/ui/share-state.js`,
+`web/ui/location.js`, and `web/routes.js` for the state flow.
+
+## 0.26.0 startup cache
+
+The boot loader passes `data_identity` and deferred geometry passes
+`geometry_identity` to the data Worker. A hit emits `READING CACHE` / localized
+cached-graph detail rather than download progress. Installed standalone mode
+requests `navigator.storage.persist()` best-effort, without blocking startup.
+Cache correctness and fallback belong to [binary-format](binary-format.md).

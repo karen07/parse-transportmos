@@ -590,6 +590,127 @@ function buildWalkingCSR(walking) {
     walking.weight = walkWeight;
 }
 
+// Cache one verified compressed version per canonical resource URL. Storage
+// failures are advisory; content mismatches are not.
+const BINARY_CACHE = 'transport-map-binary-v1';
+function isGzip(bytes) {
+    return bytes[0] === 0x1f && bytes[1] === 0x8b;
+}
+
+async function matchesIdentity(bytes, expected) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('') === expected;
+}
+
+async function readBinaryResponse(response, url) {
+    if (!response.ok) {
+        throw new Error('HTTP ' + response.status + ' for ' + url);
+    }
+    const header = Number(response.headers.get('Content-Length'));
+    // fetch() may transparently decode Content-Encoding. Then the
+    // encoded Content-Length is not a valid progress denominator.
+    const encoded = response.headers.has('Content-Encoding');
+    const total = !encoded && Number.isFinite(header) && header > 0 ? header : 0;
+    const parts = [];
+    let received = 0,
+        lastReport = 0;
+    if (response.body) {
+        const reader = response.body.getReader();
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || !value.byteLength) continue;
+            parts.push(value);
+            received += value.byteLength;
+            if (Date.now() - lastReport >= 75) {
+                self.postMessage({ type: 'progress', received, total });
+                lastReport = Date.now();
+            }
+        }
+    } else {
+        const arrayBuffer = await response.arrayBuffer();
+        parts.push(new Uint8Array(arrayBuffer));
+        received = arrayBuffer.byteLength;
+    }
+    self.postMessage({ type: 'progress', received, total });
+    if (total && received !== total) {
+        throw new Error('Incomplete data: ' + received + '/' + total);
+    }
+    const bytes = new Uint8Array(received);
+    let cursor = 0;
+    for (const part of parts) {
+        bytes.set(part, cursor);
+        cursor += part.byteLength;
+    }
+    return bytes;
+}
+
+async function loadBinaryResource(url, identity) {
+    const verified = !!identity && !!globalThis.crypto?.subtle;
+    if (
+        identity &&
+        (!/^[a-f0-9]{64}$/.test(identity.sha256) || !/^[a-f0-9]{64}$/.test(identity.raw_sha256))
+    ) {
+        throw new Error('Invalid binary resource identity');
+    }
+    let cache, key;
+    let requestUrl = url;
+    if (identity) {
+        const resource = new URL(url);
+        resource.search = '';
+        resource.hash = '';
+        key = resource.href;
+        resource.searchParams.set('sha256', identity.sha256);
+        requestUrl = resource.href;
+    }
+    if (verified) {
+        try {
+            cache = await globalThis.caches?.open(BINARY_CACHE);
+            const cached = await cache?.match(key);
+            if (cached?.headers.get('X-Transport-SHA256') === identity.sha256) {
+                const bytes = new Uint8Array(await cached.arrayBuffer());
+                if (isGzip(bytes) && (await matchesIdentity(bytes, identity.sha256))) {
+                    console.info('[map] Binary cache hit', key);
+                    self.postMessage({
+                        type: 'phase',
+                        stage: 'READING CACHE',
+                        detail: 'Using the locally cached transport graph...',
+                    });
+                    return { bytes, store: async () => {} };
+                }
+            }
+        } catch (error) {
+            console.warn('[map] Binary cache read failed', error);
+        }
+    }
+    const bytes = await readBinaryResponse(
+        await fetch(requestUrl, { cache: 'no-cache' }),
+        requestUrl,
+    );
+    if (
+        verified &&
+        !(await matchesIdentity(bytes, isGzip(bytes) ? identity.sha256 : identity.raw_sha256))
+    ) {
+        throw new Error('Transport resource identity mismatch; reload the page');
+    }
+    return {
+        bytes,
+        async store() {
+            if (!verified || !cache || !isGzip(bytes)) return;
+            try {
+                await cache.put(
+                    key,
+                    new Response(bytes, {
+                        headers: { 'X-Transport-SHA256': identity.sha256 },
+                    }),
+                );
+            } catch (error) {
+                console.warn('[map] Binary cache write failed', error);
+            }
+        },
+    };
+}
+
 // Graph decode uses transferable typed arrays, not deep structured cloning.
 let engineHandler = null;
 self.onmessage = async (event) => {
@@ -604,46 +725,8 @@ self.onmessage = async (event) => {
             stage: 'FETCHING DATA',
             detail: 'Downloading the compressed transport graph...',
         });
-        const response = await fetch(url, { cache: 'no-cache' });
-        if (!response.ok) {
-            throw new Error('HTTP ' + response.status + ' for ' + url);
-        }
-        const header = Number(response.headers.get('Content-Length'));
-        // fetch() may transparently decode Content-Encoding. Then the
-        // encoded Content-Length is not a valid progress denominator.
-        const encoded = response.headers.has('Content-Encoding');
-        const total = !encoded && Number.isFinite(header) && header > 0 ? header : 0;
-        const parts = [];
-        let received = 0,
-            lastReport = 0;
-        if (response.body) {
-            const reader = response.body.getReader();
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (!value || !value.byteLength) continue;
-                parts.push(value);
-                received += value.byteLength;
-                if (Date.now() - lastReport >= 75) {
-                    self.postMessage({ type: 'progress', received, total });
-                    lastReport = Date.now();
-                }
-            }
-        } else {
-            const arrayBuffer = await response.arrayBuffer();
-            parts.push(new Uint8Array(arrayBuffer));
-            received = arrayBuffer.byteLength;
-        }
-        self.postMessage({ type: 'progress', received, total });
-        if (total && received !== total) {
-            throw new Error('Incomplete data: ' + received + '/' + total);
-        }
-        const bytes = new Uint8Array(received);
-        let cursor = 0;
-        for (const part of parts) {
-            bytes.set(part, cursor);
-            cursor += part.byteLength;
-        }
+        const resource = await loadBinaryResource(url, event.data.identity);
+        const { bytes } = resource;
         self.postMessage({
             type: 'phase',
             stage: 'DECOMPRESSING',
@@ -654,6 +737,7 @@ self.onmessage = async (event) => {
         const decodeMs = Math.round(performance.now() - decodedStarted);
         if (geometryOnly) {
             if (!Array.isArray(data.geometries)) throw new Error('Missing route geometry');
+            await resource.store();
             self.postMessage({ type: 'ready', data, decodeMs });
             return;
         }
@@ -662,6 +746,7 @@ self.onmessage = async (event) => {
             throw new Error('Missing required network data');
         }
         validateNetwork(data);
+        await resource.store();
         buildWalkingCSR(data.walking);
         try {
             const { compactWalkingCSR } = await import('./routing/compact-graph.js');

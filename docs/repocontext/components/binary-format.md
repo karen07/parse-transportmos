@@ -87,9 +87,9 @@ Network and geometry use stable filenames `<entry>-network.bin.gz` and
 lazy geometry assignment; this internal digest is not a URL or cache key.
 `routes-config.json` identifies both resources. Copy `web/routing`,
 `web/rendering`, `web/ui` and the entry script unchanged, retaining relative
-paths. No hashed directories, import rewriting, asset tags or query versions.
+paths. No hashed directories, import rewriting or asset tags. Binary HTTP requests use content-hash queries.
 The application version in HTML and config must agree. Fetch requests use
-HTTP revalidation for mutable config, catalogs, styles and binary data;
+HTTP revalidation for mutable config, catalogs and styles; binary data uses the cache contract below;
 script and stylesheet caching is controlled by the HTTP server/browser.
 Reload without browser cache after replacing a deployment if necessary.
 
@@ -99,12 +99,18 @@ integrity before extracting selected regular files and license notices.
 Downloaded packages live in `build/vendor/`; first build requires npm registry
 access, but not npm itself. External vector basemap still needs network access.
 
+The generated `manifest.webmanifest` is a separate Web App Manifest for Home
+Screen installation. Its relative scope and start URL use the site directory;
+identity defaults to the resolved start URL, which opens the generated entry
+without a saved query. Publish it
+with the Apple touch icon and 192/512-pixel app icons. No service worker is introduced. Binary Cache Storage does not cache the app shell or external tiles.
+
 `site-manifest.json` lists the entry and publication paths, without digests.
 Only listed files are staged for GitHub Pages. Stage validates the exact
 allowlist, safe nonempty files, JSON syntax and HTML/config application version.
 Formatting generated text is allowed; byte equality with source is not required.
 The release workflow decodes the published graph and geometry before upload.
-Stage does not certify byte integrity or semantic equality with source. Build
+Stage verifies the two binary content identities; it does not certify semantic equality with source. Build
 into a clean site directory when changing publication layout; no migration of old hashed paths. One writer per site;
 stop local serving during rebuild. Reload open tabs after deployment. Stable
 URLs do not guarantee atomic updates for cached clients across deployments.
@@ -112,7 +118,7 @@ URLs do not guarantee atomic updates for cached clients across deployments.
 Asset-only refresh requires an existing site with current stable filenames and
 binary format; preserves binary bytes and regenerates the manifest. Do not
 manually change generated behavior. Acceptance: byte-identical entry and modules
-at generation, all relative imports resolve over HTTP, no version queries, fixed
+at generation, all relative imports resolve over HTTP, fixed
 binary names, refresh preserves data, staging accepts reformatted text and rejects
 missing files, invalid JSON and version mismatch.
 
@@ -128,3 +134,52 @@ failures leave the existing cooperative UI-thread grid builder available.
 The Worker persists for walking, RAPTOR and coverage queries, keeping compact
 query topology while transferring original geometry to the UI. Wire bytes
 remain compatible; the compact topology is derived at startup.
+
+## HTTP fetch and installation identity (v0.26.0)
+
+`web/routes-data-worker.js#self.onmessage` receives `url`, `geometryOnly`
+and `engineConfig`, plus `identity` for binary content. On a network miss it fetches with HTTP revalidation and the compressed hash query, checks
+HTTP success, reads stream chunks (or arrayBuffer fallback), emits progress
+at most every 75 ms plus a final update, and rejects length mismatch when
+Content-Length is meaningful. Content-Encoding disables that denominator.
+It concatenates chunks, decodes the resource and returns geometry directly
+when geometryOnly is set. Network requests validate the decoded network,
+build CSR, attempt compact topology and grid, then create the persistent
+engine when engineConfig has positive walk_speed. Compact/grid/engine
+failures have fallback paths; outer errors return a type:error message.
+Binary Cache Storage is separate from in-memory routing caches. See `tests/validate-site.cjs`, `tests/engine-worker.mjs`.
+
+`transport_map/site_builder.py#build_html` writes a relative `start_url`
+(quoted entry filename), scope `./`, display `standalone`, white theme and
+background colors, 192/512 PNG icons and no explicit id. Assets are copied
+from `assets/`; those source files must remain even in a source-only archive.
+`publication.py#stage_publication` checks the entry, scope, display and both
+icon references before copying. The generated index.html is a staging alias,
+not a second canonical application entry. Actual iPhone installation is
+unverified in this pass.
+
+## Persistent binary cache (required for v0.26.0)
+
+- Config contains `data_identity` and `geometry_identity`, each with `sha256`
+  (gzip bytes), `raw_sha256` (decompressed bytes). The generator computes both
+  from the published resource, including on asset refresh. Stage verifies both.
+- Worker uses Cache Storage `transport-map-binary-v1`, canonical absolute URL
+  without query/fragment as the per-resource slot. Cache hits require matching
+  identity header and SHA-256 of actual compressed bytes. Store only verified
+  gzip bytes; raw bytes from HTTP transparent decompression are verified against
+  raw_sha256 but not persisted. No dependency on an application version.
+- On miss, request stable URL with `sha256` query and `cache: no-cache`.
+  Reject identity mismatch rather than mixing deployments. Without Web Crypto
+  fall back to ordinary network decode without persistent caching. Cache
+  API failures, quota denial and eviction are not fatal; use the network.
+- Write only after successful decode and resource validation. One slot per
+  URL replaces old content after success; concurrent tabs can replace each
+  other's slots but cannot consume wrong content. Old open tabs may need reload
+  if their resource version no longer exists on the server. Geometry remains
+  lazy and `geometry_id` still protects the network/geometry pairing.
+- In standalone mode request persistent storage best-effort if available.
+  HTTPS (or localhost) required for storage APIs. No full offline startup or
+  basemap tile guarantee. Cache may be evicted by the browser.
+- Acceptance: second load with same identity does not fetch binary bytes;
+  independent update fetches only changed resource; corrupt cache, storage
+  errors and raw HTTP decoding handled; stage rejects wrong hashes.

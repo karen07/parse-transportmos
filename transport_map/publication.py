@@ -1,10 +1,12 @@
 """Validate a complete publication and stage only its declared files."""
 
+import gzip
 import hashlib
 import json
 import re
 import shutil
 from pathlib import Path
+from urllib.parse import quote
 
 MANIFEST = "site-manifest.json"
 
@@ -15,6 +17,15 @@ def sha256_file(path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
         return digest.hexdigest()
+
+
+def binary_identity(path):
+    """Identity of the published gzip and its transparently decoded HTTP body."""
+    digest = hashlib.sha256()
+    with gzip.open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {"sha256": sha256_file(path), "raw_sha256": digest.hexdigest()}
 
 
 def safe_file(root, name):
@@ -54,6 +65,9 @@ def publication_names(root, entry):
         "favicon.ico",
         "favicon-32.png",
         "apple-touch-icon.png",
+        "app-icon-192.png",
+        "app-icon-512.png",
+        "manifest.webmanifest",
         "styles/light.json",
         "styles/dark.json",
         "i18n/index.json",
@@ -62,6 +76,9 @@ def publication_names(root, entry):
         filename = config[key]
         if filename != f"{base}-{kind}.bin.gz":
             raise ValueError(f"Invalid {kind} resource name")
+        identity_key = key.replace("_file", "_identity")
+        if config.get(identity_key) != binary_identity(safe_file(root, filename)):
+            raise ValueError(f"Invalid {kind} resource identity")
     source = Path(__file__).resolve().parents[1] / "web"
     for directory in ("routing", "rendering", "ui"):
         for path in (source / directory).glob("*.js"):
@@ -118,6 +135,19 @@ def stage_publication(root, destination):
     version = re.escape(config["version"])
     if not re.search(r'name="application-version"\s+content="' + version + '"', html):
         raise ValueError("Generated HTML/config identity mismatch")
+    web_manifest = json.loads(
+        safe_file(root, "manifest.webmanifest").read_text(encoding="utf-8")
+    )
+    if (
+        "id" in web_manifest
+        or web_manifest.get("scope") != "./"
+        or web_manifest.get("start_url") != "./" + quote(manifest["entry"])
+        or web_manifest.get("display") != "standalone"
+        or not {"app-icon-192.png", "app-icon-512.png"}.issubset(
+            {icon["src"] for icon in web_manifest.get("icons", [])}
+        )
+    ):
+        raise ValueError("Invalid Web App Manifest")
     if destination.exists():
         raise FileExistsError(destination)
     for name in names:

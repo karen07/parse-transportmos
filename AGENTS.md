@@ -1,30 +1,32 @@
-# Repository contract
+# Repository development contract
 
-Read this file, `docs/repocontext/INDEX.md` and `docs/repocontext/CONTEXT.md`
-before changing implementation. Follow the relevant contract links.
-Load only the owner documents relevant to the task. They define the contract;
-README is the public usage guide, not the source of routing rules.
+DDD means Documentation-Driven Development. Start with
+[RepoContext INDEX](docs/repocontext/INDEX.md) and
+[CONTEXT](docs/repocontext/CONTEXT.md). Load only the relevant owners and
+their dependency closure; inspect source/tests at the point of change.
+README is a public usage guide, not the routing contract.
 
-| Task | Required document |
-| --- | --- |
-| OSM, station access, transfer topology | `docs/graph-model.md` |
-| Dijkstra, RAPTOR, trip selection, caches | `docs/routing.md` |
-| Packed resources, worker, asset publication | `docs/binary-format.md` |
-| Canvas, map state, boot, localization | `docs/rendering.md` |
-| Build, release, regression verification | `docs/validation.md` |
+## Lifecycle
 
-Change requirements and invariants in their owning document before changing
-implementation. Update the same owner when intentional behavior changes.
-Never duplicate normative facts in multiple documents. Record known gaps as
-limitations, not as guarantees. Verify the change against the code and the
-relevant scenarios in `docs/validation.md`.
+1. LOAD: select the canonical owners, check source freshness and coverage.
+1. DESIGN: record intended behavior, constraints and acceptance criteria in
+   the owner before significant behavior changes. Separate required, observed,
+   proposed, inferred, unknown and conflicting evidence.
+1. IMPLEMENT: make the smallest sufficient authorized change.
+1. VERIFY: run targeted and relevant regression checks; distinguish static
+   inspection, execution, failure and skipped checks.
+1. SYNC: update affected owners, coverage and manifest. Record unfinished work
+   in STATE, not a cumulative chat transcript.
 
-Source-only releases include committed automated tests and fixtures, but exclude
-generated `build/`, `site/`, caches and test artifacts.
-Do not manually change generated behavior; text formatting is allowed. Python and JavaScript must be ASCII. Keep source
-Python and generated HTML lines within 100 characters. Other text may contain
-Russian letters, but no decorative Unicode characters. Do not introduce a
-backend, npm build tool, compatibility layer or data migration by default.
+Never duplicate normative rules. Do not erase known gaps or invent guarantees.
+Preserve graph semantics and user-visible convenience. Follow the simplicity
+policy in [architecture](docs/repocontext/components/architecture.md).
+Do not introduce a backend, npm build tool, compatibility layer or data
+migration by default.
 
-Apply the simplicity policy in `docs/architecture.md`. Prefer user-facing
-correctness and convenience over optimization scores or module counts.
+Source-only archives include tests, small fixtures and required source icons;
+exclude build/, site/, caches, bytecode and test artifacts. Do not manually
+change generated behavior; generated text formatting is allowed. Official publication
+builds the site in CI from a source-only checkout (see build operations). Python and JavaScript
+must be ASCII. Keep source Python and generated HTML lines within 100
+characters. Other text may contain Russian letters, no decorative Unicode.

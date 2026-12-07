@@ -18,25 +18,52 @@ jobs:
     permissions:
       contents: read
   prepare:
-    name: Prepare website
+    name: Build and verify website
     needs: tests
     if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     outputs:
       artifact_name: ${{ steps.artifact.outputs.name }}
       artifact_id: ${{ steps.upload.outputs.artifact_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+      - name: Require a source-only checkout
+        run: test -z "$(git ls-files -- site build)"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-build.txt
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
+      - name: Download OSM and compile website
+        run: |
+          df -h .
+          free -h
+          mkdir -p build
+          /usr/bin/time -v python build-transport-map.py --report-json build/report.json
+          du -sh build site
       - name: Validate and stage website
         run: python3 -m transport_map.publication site "$RUNNER_TEMP/pages-site"
       - name: Decode published network and geometry
         run: node --experimental-default-type=module tests/validate-site.cjs "$RUNNER_TEMP/pages-site"
+      - name: Record release provenance
+        run: python -m transport_map.release_metadata build "$RUNNER_TEMP/pages-site"
+      - name: Upload build diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-diagnostics-${{ github.run_attempt }}
+          path: |
+            build/build-manifest.json
+            build/report.json
+            ${{ runner.temp }}/pages-site/build-info.json
+            ${{ runner.temp }}/pages-site/SHA256SUMS
+          if-no-files-found: error
       - name: Set artifact name
         id: artifact
         run: echo "name=github-pages-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"

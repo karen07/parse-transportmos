@@ -2,11 +2,11 @@
 
 ## Identity and constraints
 
-Observed baseline: parse-transportmos 0.25.0, Python OSM compiler and static
+Observed baseline: parse-transportmos 0.26.0, Python OSM compiler and static
 browser application (native JS modules, Leaflet, MapLibre, Canvas). OSM topology
 and estimated speeds/waits, not a timetable or verified public accessibility.
 The network is limited by the MKAD polygon plus configured buffer and walking
-catchments. See [architecture](../architecture.md) for component ownership.
+catchments. See [architecture](components/architecture.md) for component ownership.
 
 Required: preserve exact graph semantics when optimizing; prioritize downloaded
 bytes, visible wall time, warm/cold startup, browser memory and correctness,
@@ -18,20 +18,22 @@ build/site output, downloaded data, caches or test artifacts. Follow
 
 ## Critical contracts
 
-- [Graph](../graph-model.md): stop ID is an OSM object, not a station name.
+- [Graph](components/graph-model.md): stop ID is an OSM object, not a station name.
   Preserve ordered route runs, PTv2 roles, directed walking edges, actual
   topology and separation of estimated links. Virtual station terminals are
   endpoint-only; they cannot be traversed as street shortcuts. Do not invent
   links or boarding points to suppress diagnostics.
-- [Routing](../routing.md): coordinate snapping is distinct from explicit stop
+- [Routing](components/routing.md): coordinate snapping is distinct from explicit stop
   selection. Forward origin access, reverse destination access, bounded
   RAPTOR with time/walking Pareto labels and boarded/ridden distinction.
   Generation tokens reject cancelled work; commit complete rounds only.
-- [Binary](../binary-format.md): TMAPBIN1 binary metadata, separate core and deferred geometry; typed
+- [Binary](components/binary-format.md): TMAPBIN1 binary metadata, separate core and deferred geometry; typed
   arrays, exact quantized weights, explicit terminal indexes and sparse
   estimated transfer provenance. Python projection anchors own trusted route
-  geometry. No format migration; incompatible data requires a rebuild.
-- [Rendering](../rendering.md): presentation cannot change reachability.
+  geometry. No format migration; incompatible data requires a rebuild. Cache
+  verified compressed resources by content hash, independently and lazily for
+  geometry; Cache Storage failure falls back to network, no offline shell.
+- [Rendering](components/rendering.md): presentation cannot change reachability.
   Origin coverage starts independently; later tiers appear progressively in
   geographic rings. Hidden layers do not block completion. Theme/language
   changes preserve camera and selection. URL stores query state, not camera.
@@ -47,14 +49,17 @@ build/site output, downloaded data, caches or test artifacts. Follow
 `web/page.html` -> `boot-loader.js` -> `routes-data-worker.js` and `routes.js`.
 The entry module owns UI state and the generation; reachability and coverage
 modules own computation, and the coverage renderer owns its own frame queue.
-Reusable routing modules do not depend on DOM. `.github/workflows/deploy.yml` tests and stages
-an already generated site; it does not compile all Moscow data in CI.
+Reusable routing modules do not depend on DOM. `.github/workflows/deploy.yml`
+requires a source-only checkout, calls tests, builds all Moscow data and site,
+validates and publishes Pages plus release provenance. No generated commit.
 
 Use `tests/run.sh fast` for offline regression in Docker and
-`tests/run.sh browser` for Docker Chromium. Only Docker is required on the host. For graph changes rebuild with `--report-json build/audit.json`
-and compare identical OSM snapshots. See [validation](../validation.md) for
+`tests/run.sh browser` for Docker Chromium. Native macOS CI runs a separate
+WebKit cache restart gate; see the validation owner. Only Docker is required
+for local Linux tests. For graph changes rebuild with `--report-json build/audit.json`
+and compare identical OSM snapshots. See [validation](components/validation.md) for
 scope and known test limitations. A source hash establishes freshness only,
-not correctness. See STATE for actual test results; Moscow and browser acceptance remain open.
+not correctness. See [STATE](STATE.md) for actual test results; Moscow and browser acceptance remain open.
 
 ## Development lifecycle
 

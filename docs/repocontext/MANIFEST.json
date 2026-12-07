@@ -1,127 +1,126 @@
 {
     "schema_version": 1,
     "project_id": "parse-transportmos",
-    "application_version": "0.25.0",
+    "application_version": "0.26.0",
     "content_language": "en",
     "scope": {
-        "baseline_archive": "parse-transportmos-source-v0.24.0-flat.tar.gz",
+        "baseline_archive": "parse-transportmos-ddd.tar.gz (v0.25.0 source-only baseline)",
         "excluded": [
             "generated build/site",
-            "caches",
-            "vendor packages",
+            "downloaded vendor packages and data",
+            "caches and bytecode",
+            "test artifacts",
             "git objects",
-            "static icons and license semantic review"
+            "static icon and license semantic review"
         ],
-        "hash_scope": "all source archive paths outside docs/repocontext; pack documents hashed separately"
+        "hash_scope": "Current source-only snapshot outside docs/repocontext; pack document hashes separate; not a comprehensive semantic review baseline."
     },
-    "fingerprint_sha256": "372ec38ad46aa2cc3c0cd15ad29e56cc8ee0415629ff3f6586114c6f44f9fa86",
+    "fingerprint_sha256": "1c48c83779d2ad9e9f26cc6af0bbef547f14d3406d0a0253c6930eebfc384205",
     "fingerprint_method": "SHA-256 of sorted UTF-8 path + NUL + lowercase SHA-256 hex + LF records",
     "source_hashes": {
-        ".github/workflows/deploy.yml": "933e87d28cc0e3ec117f8e015e9005ef75b060e53ede99f10c3c73f96d9a30b8",
-        ".github/workflows/test.yml": "a24259f1ef4123a58300ea4deb2ff345cfaf72a00088ec489d63babb7c2969cd",
-        ".gitignore": "8a2e1e1a1bda459fb825c1a5cb875f5b1fca293e9fb75998ffa959b1e8fab565",
-        "AGENTS.md": "6e99ae192e86992439c1310519aa623b85992ddf404e17399424b5a18f4608e5",
+        ".github/workflows/deploy.yml": "95f5034d7ad79a5048a3591d1d74cf8ff4f8242dbae3628bff99483ea46ead35",
+        ".github/workflows/test.yml": "fd24bd496c740c48548f517a2559c286d67e72b1c3c1b7024968e3fe2b8b3af3",
+        ".gitignore": "7720b471b43bc0175cb69fbb61a967d65d44d85ce3164b751c84f349ea8580c3",
+        "AGENTS.md": "7c7b1f9096ee8b9e1befeccdc189e369a7271c4fa2352ab90fab9209ccfb9d05",
         "LICENSE": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
-        "README.md": "60f6da77e17288f396f5f01e26547c6a4031b8e54ca7acee0c6336b5b9c3f90c",
+        "README.md": "cd0901db132c961cafacd6d48639f531d33e81058e0f0519a18bddcf347452ff",
+        "assets/app-icon-192.png": "23cadd2dc4c1c503e1a0bee1d7d0ad598cd981b39d144110184d0cd200dd1b06",
+        "assets/app-icon-512.png": "657be0aed67b536e3bde2ffb1c3fe8cc2653d389d5e1e9c81417defa2901beb1",
         "assets/apple-touch-icon.png": "cc8e5d63986752de984e9cae7d8124085dfe60abf1cee7272705c323c7dab964",
         "assets/favicon-32.png": "9a22ba4fbfe38c455ad2e072e1af4678f77ed250957294e4024f5ca3c1a2e7ff",
         "assets/favicon.ico": "696233468d3e7a8a4000d147e092569ed9486e936c72c3a452a59f4c2538915f",
         "assets/favicon.svg": "59474ca60924f7f7ab0948b25ff3a11dacdb799330ea1c01b622d5a15777fabf",
         "build-transport-map.py": "48865f7d870fc898c6e6465943191bfd624f64607ffe7ef4beadd199634d9ee3",
-        "docs/architecture.md": "a9ad4761f1e25d8f0ec84df265eb22b001a005a226af8e3d918e13a1465a88e4",
-        "docs/binary-format.md": "6a09dbe452385ff57db37802a7dc70d53017c3db86d9860938095fd98f600e0d",
-        "docs/graph-model.md": "37686c1e03e5aa39425e9a5f93de03a9f4c554922e8f1dafa35cbb2f39394aca",
-        "docs/rendering.md": "34266a59d81b1121fa32468bef2519ce8b22b7eb1ae3d55a57113de4040a13da",
-        "docs/routing.md": "b5c966ddf7a27a12b2723feaecf3cb03184f43e5e1803cbaa9f74b1f90dd7c0d",
-        "docs/validation.md": "5f6aac6bcfbd121e9797bdb149e3be33754e43d6ab5d67d1933bcffe84763ae5",
-        "tests/Dockerfile.browser": "c0068908f6a6dd57fc232f5ddce6da895c922348e5f3a32a0026ab8f6eace4c0",
-        "tests/Dockerfile.fast": "9f58af0870aa2950c6c89856e6e4b4215c05489cd16728c5b44c629392d63477",
-        "tests/README.md": "0d7f8e876a131b33a3796e50a74ab5a3eb03cd5a11f39ee3ff923f9d0aca4c1a",
+        "requirements-build.txt": "a020b8ee1c408f463ddb7ccf712d4af2f26daecde1dfd4695f95933e2c5e7fb7",
+        "tests/Dockerfile.browser": "e489b943985c2efd465bd38ac633b1fd2d100e7ad1d80989734be38382c88963",
+        "tests/Dockerfile.fast": "c0ca114999a2a351e7f94c97ae351e76908979d2b468aa4c5589cb526d90a777",
         "tests/audit-compare.py": "70c8d84a69a70f0e3ad604cd6670c09a409879f7de8857e3af66218a98cd2b19",
-        "tests/benchmark-startup.mjs": "f74ee7a3492e123be4f6c7780343ed065b2d160e588d02c34c3b7d0588c1e132",
+        "tests/benchmark-startup.mjs": "55396f201eef9711dc314686b07944a3693130d0a7c99e97165eb5bf72931379",
         "tests/benchmark.mjs": "892b94b1a5ae50b5ab644cd5fb96f50023cd965c4d9e0580e715e62db758718a",
-        "tests/browser.py": "f2ff51ef6c83b420470cdd1d088eaacc551ef9466e24ecd8d04def29766d593c",
+        "tests/binary-cache.cjs": "d63907e3e421c17f10ef4b6b78cfc8bb0c5a3dfb1f7906e9da3b020c974d7f2f",
+        "tests/browser.py": "4c06cbb8ed6807858e7c1e5c92863834a1279264a3bb3269568d63745fa7e8c0",
         "tests/build-fixture.py": "0b2549380eaf75ad861254291195966c28b57d62fc8053286569bd3b8e59b7f9",
         "tests/check-source.py": "fd799091fc4ed14d1a87cac5bef7fc6926262dd1a44a2d90b873ecb5069f7060",
-        "tests/client-flow.mjs": "2a84ba350f9b1a93c7ee5375d7f4f2796953da59372777b57c820f3099c9916a",
-        "tests/compact-graph.mjs": "c54df9cc4a0f5ea60d9ae117f99ac2af03cebda5a45db0167453f7ffcfa52e76",
+        "tests/client-flow.mjs": "59b4a918e05b6f0bf725f1bbaf9f3ec44b7fb04454a89b898bb2d79a9a052464",
+        "tests/compact-graph.mjs": "61a0ec0bded4992dd6ebe77255e19459d8a6ebef522b207cf7c3887726eff69d",
         "tests/coverage-wave.mjs": "ac5735dab3a400fd2122ff4c2269bda3515281fd2be8475f8f360adfb15c72ce",
-        "tests/engine-node-host.mjs": "be429b01ed3099812b6ddad7be931db9c242529ba1c33ee0fd89fa6b0a05fe4d",
-        "tests/engine-worker.mjs": "9627e2cae4f05922c9722bc365826d205012866d97ce034635a4148386ad2ab9",
-        "tests/fast.sh": "fff7ba944b512b0af6a6422b34c9e880c3719e93e0fcedb267df320d1f9299c2",
+        "tests/engine-node-host.mjs": "6825afcbec02d050b9b2f70cf84c36374f566e6aea2b1d126343d64c0bf2c3a5",
+        "tests/engine-worker.mjs": "493b5fa5db4d7097b881e6fb0e2946113bb83f4af943567bd9d875661b0117bd",
+        "tests/fast.sh": "bbae5765063ee1bdf59ede92f6c7e8cc08230a12fca01b8203983816a65bffa3",
         "tests/fixtures/osm-quality.osm": "ae2b45891b0ce0ffdde4ee760f7a163815ab7be3b4442c6cc8a65c8f5472a92a",
         "tests/fixtures/routes.json": "c949c6d1cf7b39e069b25183fd92a62e4c0b481678f6172209e48fdb6f157a90",
         "tests/fixtures/walking.json": "3557c47fb7eb58e61617b37b23228d7bc5f1bced438af000f574b6d65106b32e",
         "tests/model.mjs": "27ac3184804ececec640083e903c1cd823554737218238bd74a7f481430f996d",
-        "tests/raptor-driver.mjs": "483d6b80cebadcaf9d26123027fef0ef46860c57f6bacaf9e1250700f99dec96",
-        "tests/raptor-final-round.mjs": "5fd0ccc9bd08863e0a144afc55cb69fdadc40416b8f120ae964be1b8cad27713",
+        "tests/raptor-driver.mjs": "e00c8b3a34b3e082daa9b17561b59d94bcb9d2b51556e01f8ae938c45e22b638",
+        "tests/raptor-final-round.mjs": "ff22b3169802e04ad893afa71d56469c7a5b53b3e94227a93624419393b2c624",
         "tests/run.sh": "4649ac7f8a676b19486edef2d9888bb2d7c050fc7e860b37da4c43efe96bdca5",
         "tests/test_audit_compare.py": "663c70e8febc63acfc429ea80c6ba27bd3eed442201bb0e938ee87dc7f34427f",
-        "tests/test_binary_codec.py": "56f585a1b58280c544219fc4088aae7d4ce3680deab3326b763872a3e5e274db",
+        "tests/test_binary_codec.py": "5cc0546b2706fe4670cc31533922a08a0ede0f1f40a20e349c43755c0cfcd0d1",
         "tests/test_cache_contract.py": "659b7f5b96be78bba412e8e5b77f890ac71a87e59783e35e94897549274ac25b",
         "tests/test_differential.py": "257bd11bd65000ed833cd572001ab96fb48962ce677a999573858eb6ed618770",
-        "tests/test_intervals.py": "09f18dcd829ca493f5f10bed2386d0ed7fd291689312797adadf4348624728d2",
-        "tests/test_model.py": "2de6be24bc1a839ecd53ba7db88109d964d7d2a6fb4f481a61462786da2ebc04",
+        "tests/test_intervals.py": "66480d7c488193da3dd9e5ee786f7163ac042bf71d16f79871f0e9a9299d65ff",
+        "tests/test_model.py": "13e70354ce0893c644e9f4dfdabc03376d237d28309e4d0b95b81dbc81855ea2",
         "tests/test_osm_parser.py": "0ac6565280be28d9a5f009791141573de4facfd31826e351608e07826d59cb7c",
-        "tests/test_osm_quality.py": "91b7ae63637a52c57e9543115b0213d6d6575dbfab91316757ee588066611daa",
-        "tests/validate-site.cjs": "03f30cbc1d55c8636b2b7fe6da27c48ad1d8c6d022948bcce05d87c43e06fa63",
+        "tests/test_osm_quality.py": "fe43e2f22fedf1d0055c54ba410ca79973a2f8b0d5423b5a15ee99ddad04a289",
+        "tests/validate-site.cjs": "002b8f8647a3cdca3b21b01cf3f5765cb2f6a0116ae40cdb7c4e4c417a149959",
         "tests/walking-property.mjs": "c9737d02bfc22004045955112e98af79ee9ab6e39f4ae848e2d5b8d1beb86549",
         "transport_map/__init__.py": "5903ef11e7f6eb035295675cb909e2c949fef040cc67e7e02b88d771b7b82bec",
         "transport_map/area.py": "39582dfc5e95eb34928619bb2fa5f0524969f0893fdb25024c6c61e2425bd977",
         "transport_map/binary_codec.py": "236d7a27cfa084cf717623fa698f6a0b8f7e5b5de58e0daa794e443d0bd190c2",
         "transport_map/boot_svg.py": "ab261e6791c0b93ea5c5a7f669ab6e89f4c60a043c6dc122f0fbfe29ead39387",
         "transport_map/cli.py": "dcb3ffaf9c3b0aad776ef46155e96b4eb00c21de55a9b4a8d59b10f6f4c10335",
-        "transport_map/common.py": "4e28be0cc4a925fdb85f1697ef08c349113ab63c402736b0e96f31d5b8610033",
+        "transport_map/common.py": "b6ec3f093f99bf14145e70e0b707b1c793682b03992f1c374a780ca36542012e",
         "transport_map/diagnostics.py": "dc641bea92a42df43cc19555abfcfe1657e0fdf90723b9577f231e2fb27def91",
         "transport_map/i18n.py": "7c98edf70e7415c6fae5950d987425080c141a2006c1f5698879fa9a6e956d80",
         "transport_map/major_roads.py": "c51c3dce6c1780fa543b4f13db14b7014c851661282cdb1ad40b599907eaf5ef",
         "transport_map/osm_sources.py": "7b3d82e7034415326d37e25da94e15ca4b92192df90c6250e8b54b014a9ed626",
         "transport_map/pedestrian.py": "4f70002094a3b1957ebf23a57b591c1ad4dcbd3186de94dcd9480a411bc58b00",
-        "transport_map/publication.py": "c4549f7c4f138a3f61e166b6395490be39102a9075d9ddb2c4dbc5d25ff08677",
-        "transport_map/site_builder.py": "99d093cf0a04ca683b250d714b7d11704b7cd9780eeb05f30adf4ca6b82f32b5",
-        "transport_map/station_access.py": "5d65b9b26dd014ed1d18d501a636dd19fb165f7669f0ef5a83d4256f5bb2e488",
+        "transport_map/publication.py": "e0c4b326cf6f0ff95904259dcfa665c20e2c4d6c4af118c4a255bae67b0b9ee9",
+        "transport_map/release_metadata.py": "6128ac77ce2ac742a68c99060a67afdbe065c557948a95aaf4a902d75375f908",
+        "transport_map/site_builder.py": "9c42838648124d5fc077bfe0e1752145ed3bb24d2a3a45f33365b06abb60641c",
+        "transport_map/station_access.py": "cde5d544b370b132908812ead2575cf4306996af4cd72efb953d048c8aac098a",
         "transport_map/station_osm.py": "b62856832ed7bb72557389ba3f2db303354c41a5babd12dbf20758e70f35542c",
         "transport_map/transfers.py": "9019050abe4dba963d1d7a7f5f93e1bb66bec6f29ea278af629508762a085303",
-        "transport_map/transport.py": "47dfdb10b47248ab7edfd3d4cd437d7b182947900450000e651690509a2a9930",
-        "transport_map/transport_index.py": "2fc85cd677628f7699761b524b4d9bb51cb51b62bffdef3b464af441e8a57519",
+        "transport_map/transport.py": "081e8de811b72d4bd44f533c8be5e3c551691eea80ba9061489b8c7796d25ff5",
+        "transport_map/transport_index.py": "59d88c7ce815a14565e03d44ee6b0bf58029b36f818537e9bde74c09feef51d7",
         "transport_map/vendor.py": "4c47cf51c52de32d8c2bca3a9b90460dd8262f29163b6d8358df17fb729424f9",
         "transport_map/walking.py": "d9cb74e0fa05a0e2086ab31f6773a81e889054532880b9550fa46ba1322d1e8f",
         "web/boot-loader.css": "e4f837c9882597c014cf1f682945078c6f2891f2569f53bc9e6a6c0229da462d",
-        "web/boot-loader.js": "d4e633b4adfc99ef29d0815c92242660c561d56c7cd5316fc5fdbbbc27b87428",
+        "web/boot-loader.js": "8328f0056c6c028c8a6c667dd088aa53e01e5e7e90941e5c189d0726a5eb806c",
         "web/boot-theme.js": "2346b42bad39578c507742db2ef69c1df7500d8ff222acc9a7a294ce48b85174",
         "web/i18n.js": "107f112633c2caa4020ac020f3c87471484289767ddbb998a4e5f87e0357644e",
-        "web/i18n/en.json": "de78b0f8fe4ef3d28497655f91bace2d321cb99b84e830c17bb589eefeba8669",
-        "web/i18n/ru.json": "7fb768b36e4aac26c366d263b0fc3e100f30605931518a588232656b38882f97",
+        "web/i18n/en.json": "371ebcfa45c89cb4596019c25a972bf94fb8e75188d547549c482238585d51bf",
+        "web/i18n/ru.json": "49d6fe5384b6ebb531312d7f3d606e3cbef5b3b2fa68d83eff147a0336aa0be3",
         "web/language.js": "93e47a8f68c3f02e39c10491bc1c9f6e1f21ba9a4834bff3867895a9196f3b36",
-        "web/page.html": "635bd0fd65b25db008a4594d8a55550e4a0abc34728e73554111412b31ea6f3f",
-        "web/rendering/coverage-gpu.js": "167909eb037705d1a34092e08cf7a46d4e27e732b1a2d28ad5f1975cc51de556",
-        "web/rendering/coverage.js": "579d09799e5f7ff5d5b04f76d0b788c270d7d365ba796044cf5fab32b09b6322",
+        "web/page.html": "d73b642338593ee2e4ea5a500e25193a189c2b9530e686b9d9d4149c845e75b8",
+        "web/rendering/coverage-gpu.js": "9784dcde8fb94275b43bb4f556b90fb05c630c69b3827265c47e00a971069b6f",
+        "web/rendering/coverage.js": "323649885d2897c53048bacbdcfa8c0b0a49e6b7e5f35e6ce3978b1ffb75afff",
         "web/rendering/deferred-geometry.js": "f70a1b415816db8581c1b9480b58cc7065e23266a2303eadc38045a5f6655082",
         "web/rendering/detail.js": "409aab4becda1aebd4025f96e8aa3f5102872618f4032c074608f26f101c16f3",
-        "web/rendering/edge-queue.js": "b87648fcec2dd236d7946482e52e4cedcbec791ebdf7495e49cc1a5bcfbcb230",
+        "web/rendering/edge-queue.js": "a5781260a403c61f16768ba709006542cebc04d0740a659169ee846bb1ade0af",
         "web/rendering/geometry.js": "f11526d6be14adc6695fbafb99947afa9130ee5883e3e3946743d6a89be11a15",
-        "web/routes-data-worker.js": "f184573b8a6eafe972d892acd378d4e3ad785eef3643e1fe6356984dd41f2547",
+        "web/routes-data-worker.js": "f54430a099665d81603ebfdfd8964ba1f95d5def59a4b85d87a707ad0d69de37",
         "web/routes.css": "136bee6a65311cf3aeb38c47d3d7e1497eb0ae76bb8a32dc3944147868d4b8f7",
-        "web/routes.js": "44aa336f6c3dce2c354c5aac804d344c6aa6c4a69d78b53e33a7d0635e993392",
+        "web/routes.js": "636d0b2a24927cae7f3262f8aacc8953dc1e7e1dbd464a906bf07ae561ac21e1",
         "web/routing/bitset.js": "2953d04f5f5498c3065c2302235e03f1712822d4bdf0a5a39d6930a4d0eb43c9",
         "web/routing/cache.js": "0d661ff34b92f13730df3417922fef233523fa4a586a59211bea6fdef9359a7d",
-        "web/routing/compact-graph.js": "f4b0d77fda04372ef10926b7167bc1a0cef204a02017406e83e9064e70810264",
+        "web/routing/compact-graph.js": "d7aaeaa9d06f63b6a6a16a260dcebb3098fcd5450ed75d239427f92f02a4d273",
         "web/routing/continuations.js": "29bb8887ccf1396ffe63e3062f07297ec415f1515457e297f63fb415befc1e0b",
-        "web/routing/coverage.js": "28639fe9fe2e74887fb5296e524ff3b2acee77481627ef4d200648eb28085e34",
-        "web/routing/engine-client.js": "b5ee0024806eeb31f5fb9e32ba3022ed4f5436cd4c94593a0ea89d6129ec29e0",
-        "web/routing/engine-wire.js": "17f3b0529fbba1a5ac536f7180fdcd9197491a069c9ca26539b994ce9d413fc8",
-        "web/routing/engine-worker.js": "8aadc336351a548ffc706c8cefcb5e4d57859b57260567047432c26a16626ed7",
+        "web/routing/coverage.js": "356a88c4d6eaf92436135df2fef30901690cc482fa8b3478e583db8547133cb5",
+        "web/routing/engine-client.js": "51954ab671e1f161aa93bae44de0f28e8d9a10e1e0254e55b3040e923b166e11",
+        "web/routing/engine-wire.js": "15be902adbd1a6e8774f305b3b0e4810abdc45a894030a780adcd7eb891338fa",
+        "web/routing/engine-worker.js": "defb7e0ec8884d812b5b1bde0f245a554c4da60498792c532cc873c75d196526",
         "web/routing/heap.js": "80fb4020e7c5d2c033a9b5d310baf565b45bd6d9366a9eb3de01a85bc5effbd3",
         "web/routing/itinerary-order.js": "c116f80f7db1776e7e240cb78fc6f5f9b3548d83e547429528795d1ebb6a447e",
         "web/routing/legs.js": "203d7eef064eb135ff42c99a93100844e36de1a376c73ab6e2aefcd0d6d2779b",
         "web/routing/metrics.js": "88d89a66585e115a63caf2405a37412837c51188162df32fbd3c62d62e29dbcb",
-        "web/routing/raptor-labels.js": "cb0fe56f92a8f1acfea67986e3ba6eeda83e5799b0053cbd8b4d9cbef5389478",
-        "web/routing/raptor.js": "68d65a27423764c3af0ab7af55cbeafb4bae935c1036e9dc087bffc9f58a98af",
+        "web/routing/raptor-labels.js": "36f85c08a3d41a7927ba9a80c1c677834d2bc980d57d9d349cebd37b4c588c00",
+        "web/routing/raptor.js": "98e2465a44952d22c054c240f56ed63a0abac06ab8d7359f3c5b180562b1dfae",
         "web/routing/reachability.js": "93d7f13b33f541bcd60d29189ff95cc1df69d351ade0a3e36176638321d968d8",
-        "web/routing/settings.js": "826fa6c9b6c7542a108b663ada1d76575147968a108988a187aded2cb99f22b7",
-        "web/routing/walk-grid.js": "c78a6c361fdccb5f1053f37987cc0d6f40ee6783af624a8b3ea508a98a1e20ad",
-        "web/routing/walking-csr.js": "0168fa0c273c6fd3a9eccf415711644e2df3866b65cd8639e6ca17ea014d6a79",
-        "web/routing/walking.js": "f52d99bdf2f2431ac3e587af47fb138915177d955ab0f4f3198b58fe5848193a",
+        "web/routing/settings.js": "f405d15ee1a7773fe45e7c415c49eddd5626820b9ee3fa6b3145059995260ece",
+        "web/routing/walk-grid.js": "86d3715cf3ce04a3a43abe1ca1c79e1d2c6011833b6b6f0c537f218546097619",
+        "web/routing/walking-csr.js": "dfa049e8d3d09d5281047a1d1867b120e779a6ab5928dd4b400b0c1dcadfb9b6",
+        "web/routing/walking.js": "645286a69ba5ebb372e8d35bef61ad54a16d556cc4bb277c347549bcfef5c4a9",
         "web/styles/dark.json": "fef6bdb97c66a05dfcc770f8c221f3e6a3b8528eeb6c2a5980b058e94edd418b",
         "web/styles/light.json": "35cc590ab22cf18b61b2fae394225e7eeca98aea7bd5daa3290f97da38423e25",
         "web/ui/location.js": "cefe802b1933ecc0ce7e18bf599dc4cfa482054921fefaedd4e1d44e1b890a62",
@@ -129,7 +128,7 @@
     },
     "documents": [
         {
-            "path": "docs/architecture.md",
+            "path": "docs/repocontext/components/architecture.md",
             "summary": "architecture, requirements, boundaries contract",
             "keywords": [
                 "architecture",
@@ -141,21 +140,27 @@
                 "AGENTS.md",
                 "LICENSE",
                 "README.md",
+                "assets/app-icon-192.png",
+                "assets/app-icon-512.png",
                 "assets/apple-touch-icon.png",
                 "assets/favicon-32.png",
                 "assets/favicon.ico",
                 "assets/favicon.svg",
-                "docs/architecture.md",
-                "docs/binary-format.md",
-                "docs/graph-model.md",
-                "docs/rendering.md",
-                "docs/routing.md",
-                "docs/validation.md"
+                "docs/repocontext/components/architecture.md",
+                "docs/repocontext/components/binary-format.md",
+                "docs/repocontext/components/graph-model.md",
+                "docs/repocontext/components/rendering.md",
+                "docs/repocontext/components/routing.md",
+                "docs/repocontext/components/validation.md",
+                "requirements-build.txt",
+                "transport_map/release_metadata.py"
             ],
-            "sha256": "a9ad4761f1e25d8f0ec84df265eb22b001a005a226af8e3d918e13a1465a88e4"
+            "sha256": "c159fccf628fa02d55bd6de990afe31aa5b42edfbcdf839b539ba7799b84694d",
+            "review_status": "partial",
+            "freshness_note": "Current snapshot; scoped v0.26.0 cache and CI review only; unrelated semantic coverage remains partial."
         },
         {
-            "path": "docs/graph-model.md",
+            "path": "docs/repocontext/components/graph-model.md",
             "summary": "OSM, station, platform, transfer, obstacle, levels contract",
             "keywords": [
                 "OSM",
@@ -175,10 +180,12 @@
                 "transport_map/transport_index.py",
                 "transport_map/walking.py"
             ],
-            "sha256": "37686c1e03e5aa39425e9a5f93de03a9f4c554922e8f1dafa35cbb2f39394aca"
+            "sha256": "37686c1e03e5aa39425e9a5f93de03a9f4c554922e8f1dafa35cbb2f39394aca",
+            "review_status": "partial",
+            "freshness_note": "Current bytes inventoried; inherited requirements retained; semantic review remains partial."
         },
         {
-            "path": "docs/routing.md",
+            "path": "docs/repocontext/components/routing.md",
             "summary": "RAPTOR, Dijkstra, time, cache, itinerary contract",
             "keywords": [
                 "RAPTOR",
@@ -214,10 +221,12 @@
                 "web/routing/walking-csr.js",
                 "web/routing/walking.js"
             ],
-            "sha256": "b5c966ddf7a27a12b2723feaecf3cb03184f43e5e1803cbaa9f74b1f90dd7c0d"
+            "sha256": "b5c966ddf7a27a12b2723feaecf3cb03184f43e5e1803cbaa9f74b1f90dd7c0d",
+            "review_status": "partial",
+            "freshness_note": "Current bytes inventoried; inherited requirements retained; semantic review remains partial."
         },
         {
-            "path": "docs/binary-format.md",
+            "path": "docs/repocontext/components/binary-format.md",
             "summary": "binary, worker, gzip, publication contract",
             "keywords": [
                 "binary",
@@ -226,18 +235,24 @@
                 "publication"
             ],
             "source_paths": [
+                "tests/binary-cache.cjs",
                 "tests/test_binary_codec.py",
+                "tests/test_model.py",
                 "tests/validate-site.cjs",
                 "transport_map/binary_codec.py",
                 "transport_map/publication.py",
                 "transport_map/site_builder.py",
                 "transport_map/vendor.py",
-                "web/routes-data-worker.js"
+                "web/boot-loader.js",
+                "web/routes-data-worker.js",
+                "web/routes.js"
             ],
-            "sha256": "6a09dbe452385ff57db37802a7dc70d53017c3db86d9860938095fd98f600e0d"
+            "sha256": "8d4b24193de0e3651c6d58c8472ce4a072760eb87994b98660527d897a12f7ae",
+            "review_status": "partial",
+            "freshness_note": "Current snapshot; scoped v0.26.0 cache and CI review only; unrelated semantic coverage remains partial."
         },
         {
-            "path": "docs/rendering.md",
+            "path": "docs/repocontext/components/rendering.md",
             "summary": "Canvas, URL, theme, locale, boot, geolocation contract",
             "keywords": [
                 "Canvas",
@@ -248,6 +263,7 @@
                 "geolocation"
             ],
             "source_paths": [
+                "tests/browser.py",
                 "tests/client-flow.mjs",
                 "transport_map/boot_svg.py",
                 "transport_map/i18n.py",
@@ -266,16 +282,19 @@
                 "web/rendering/detail.js",
                 "web/rendering/edge-queue.js",
                 "web/rendering/geometry.js",
+                "web/routes-data-worker.js",
                 "web/routes.css",
                 "web/styles/dark.json",
                 "web/styles/light.json",
                 "web/ui/location.js",
                 "web/ui/share-state.js"
             ],
-            "sha256": "34266a59d81b1121fa32468bef2519ce8b22b7eb1ae3d55a57113de4040a13da"
+            "sha256": "55370ce92b9560d438d35b0ab2a35f86902d5ad4cac236fe815599c58d471c7f",
+            "review_status": "partial",
+            "freshness_note": "Current snapshot; scoped v0.26.0 cache and CI review only; unrelated semantic coverage remains partial."
         },
         {
-            "path": "docs/validation.md",
+            "path": "docs/repocontext/components/validation.md",
             "summary": "test, audit, benchmark, CI contract",
             "keywords": [
                 "test",
@@ -286,12 +305,13 @@
             "source_paths": [
                 ".github/workflows/deploy.yml",
                 ".github/workflows/test.yml",
+                "requirements-build.txt",
                 "tests/Dockerfile.browser",
                 "tests/Dockerfile.fast",
-                "tests/README.md",
                 "tests/audit-compare.py",
                 "tests/benchmark-startup.mjs",
                 "tests/benchmark.mjs",
+                "tests/binary-cache.cjs",
                 "tests/browser.py",
                 "tests/build-fixture.py",
                 "tests/check-source.py",
@@ -318,9 +338,12 @@
                 "tests/test_osm_quality.py",
                 "tests/validate-site.cjs",
                 "tests/walking-property.mjs",
-                "transport_map/diagnostics.py"
+                "transport_map/diagnostics.py",
+                "transport_map/release_metadata.py"
             ],
-            "sha256": "5f6aac6bcfbd121e9797bdb149e3be33754e43d6ab5d67d1933bcffe84763ae5"
+            "sha256": "8cba342c62515e7692585e67d170740b05e950fc3f1d5d80d2c967f87cf3d99c",
+            "review_status": "partial",
+            "freshness_note": "Current snapshot; native macOS WebKit restart gate statically reviewed; real CI and physical iOS pending; unrelated coverage partial."
         },
         {
             "path": "docs/repocontext/components/build-operations.md",
@@ -334,43 +357,53 @@
             ],
             "source_paths": [
                 "build-transport-map.py",
+                "requirements-build.txt",
                 "tests/test_cache_contract.py",
                 "transport_map/__init__.py",
                 "transport_map/cli.py",
                 "transport_map/common.py",
                 "transport_map/osm_sources.py",
                 "transport_map/pedestrian.py",
+                "transport_map/release_metadata.py",
                 "transport_map/transfers.py"
             ],
-            "sha256": "96735ff468122d6509241b7d4c54b496128c708abe861ff2078504634ab4182a"
+            "sha256": "55ee9a6af8f8a56499bbca266eaf03b68f180427e1af5e63648c97cfa85a006a",
+            "review_status": "partial",
+            "freshness_note": "Current snapshot; scoped v0.26.0 cache and CI review only; unrelated semantic coverage remains partial."
         },
         {
             "path": "docs/repocontext/INDEX.md",
             "summary": "Task navigation",
             "keywords": [],
             "source_paths": [],
-            "sha256": "8c34a64c9b4beb2016fd679347c2475e3960557bfe992ebf425339ca7fdb5f48"
+            "sha256": "b7a80566423c56a51e0018b7ced74f51c7119bc8c0c524e0c949c8efb274716c",
+            "review_status": "navigation_or_checkpoint"
         },
         {
             "path": "docs/repocontext/CONTEXT.md",
             "summary": "Essential development context",
             "keywords": [],
             "source_paths": [],
-            "sha256": "929657db6dac74c96f7659f691d2a421524421f938b49f19cc17015cdd754e9a"
+            "sha256": "cd86711fd6019ae3d2c25f831cedf2675349d0c654b2a560c789c81822e3c75d",
+            "review_status": "navigation_or_checkpoint"
         },
         {
             "path": "docs/repocontext/COVERAGE.md",
             "summary": "Semantic review status and gaps",
             "keywords": [],
             "source_paths": [],
-            "sha256": "1dbbdcc3643bdcdd6c230125e4fde1518d9fe82b487f264db1f7dc04f7de1dc4"
+            "sha256": "18648f60eb7d74d4019f7ec8a9f3919a32432651de88ff99e9c2482af195522f",
+            "review_status": "navigation_or_checkpoint",
+            "freshness_note": "Current snapshot; native macOS WebKit restart gate statically reviewed; real CI and physical iOS pending; unrelated coverage partial."
         },
         {
             "path": "docs/repocontext/STATE.md",
             "summary": "Documentation checkpoint",
             "keywords": [],
             "source_paths": [],
-            "sha256": "7f9c14bb95781d5c27625bd42c7b7004566a86c06e8549f2b2212d85fcc05f55"
+            "sha256": "7361880b8b69f2532abbb829771728c39608151109b285ff415e8f18b9c1b90a",
+            "review_status": "navigation_or_checkpoint",
+            "freshness_note": "Current snapshot; native macOS WebKit restart gate statically reviewed; real CI and physical iOS pending; unrelated coverage partial."
         }
     ],
     "coverage_status": "partial",
@@ -380,17 +413,19 @@
             "owner": "docs/repocontext/components/build-operations.md",
             "paths": [
                 "build-transport-map.py",
+                "requirements-build.txt",
                 "transport_map/__init__.py",
                 "transport_map/cli.py",
                 "transport_map/common.py",
-                "transport_map/osm_sources.py"
+                "transport_map/osm_sources.py",
+                "transport_map/release_metadata.py"
             ],
             "status": "partial",
-            "notes": "Cache identity and recovery traced and tested. Remaining final report branches."
+            "notes": "Cache identity and recovery traced and tested. Remaining final report branches. Current CLI flags and release boundary reviewed. v0.26.0 scoped cache/CI changes reviewed; see STATE for current evidence and unverified runtime."
         },
         {
             "subsystem": "Transport normalization and area",
-            "owner": "docs/graph-model.md",
+            "owner": "docs/repocontext/components/graph-model.md",
             "paths": [
                 "transport_map/area.py",
                 "transport_map/transport.py",
@@ -401,7 +436,7 @@
         },
         {
             "subsystem": "Pedestrian and station topology",
-            "owner": "docs/graph-model.md",
+            "owner": "docs/repocontext/components/graph-model.md",
             "paths": [
                 "transport_map/pedestrian.py",
                 "transport_map/station_access.py",
@@ -414,7 +449,7 @@
         },
         {
             "subsystem": "Diagnostics",
-            "owner": "docs/validation.md",
+            "owner": "docs/repocontext/components/validation.md",
             "paths": [
                 "transport_map/diagnostics.py"
             ],
@@ -423,7 +458,7 @@
         },
         {
             "subsystem": "Serialization and publication",
-            "owner": "docs/binary-format.md",
+            "owner": "docs/repocontext/components/binary-format.md",
             "paths": [
                 "transport_map/binary_codec.py",
                 "transport_map/publication.py",
@@ -432,11 +467,11 @@
                 "web/routes-data-worker.js"
             ],
             "status": "partial",
-            "notes": "TMAPBIN1 binary metadata, shared varint streams, round trips and malformed section rejection verified; full browser E2E and current Moscow build pending."
+            "notes": "TMAPBIN1 binary metadata, shared varint streams, round trips and malformed section rejection verified; full browser E2E and current Moscow build pending. Home Screen manifest generation and validation tested; supplied Moscow binary decode passed. Current fetch/stream and PWA generation/staging branches directly inspected. v0.26.0 scoped cache/CI changes reviewed; see STATE for current evidence and unverified runtime."
         },
         {
             "subsystem": "Routing engine",
-            "owner": "docs/routing.md",
+            "owner": "docs/repocontext/components/routing.md",
             "paths": [
                 "web/routing/bitset.js",
                 "web/routing/cache.js",
@@ -463,16 +498,16 @@
         },
         {
             "subsystem": "App orchestration",
-            "owner": "docs/routing.md",
+            "owner": "docs/repocontext/components/routing.md",
             "paths": [
                 "web/routes.js"
             ],
             "status": "partial",
-            "notes": "Profile counter integration inspected; full Canvas and selection lifecycle pending. Unified coverage and final route loops; full browser lifetime still pending. Coverage and round drivers extracted; full browser lifecycle not verified."
+            "notes": "Profile counter integration inspected; full Canvas and selection lifecycle pending. Unified coverage and final route loops; full browser lifetime still pending. Coverage and round drivers extracted; full browser lifecycle not verified. v0.26.0 scoped cache/CI changes reviewed; see STATE for current evidence and unverified runtime."
         },
         {
             "subsystem": "Boot, localization and UI",
-            "owner": "docs/rendering.md",
+            "owner": "docs/repocontext/components/rendering.md",
             "paths": [
                 "transport_map/boot_svg.py",
                 "transport_map/i18n.py",
@@ -498,20 +533,20 @@
                 "web/ui/share-state.js"
             ],
             "status": "partial",
-            "notes": "Verified share state, geolocation, locale/theme selection, geometry retry and boot preview toggle; complete boot asset generator, CSS, style/catalog keys and rendering helpers pending. Safari advisory and single-start DOM stub checked in 0.18.4; real layout pending. Coverage Canvas fixture comparison in Chromium passed; full browser E2E pending."
+            "notes": "Verified share state, geolocation, locale/theme selection, geometry retry and boot preview toggle; complete boot asset generator, CSS, style/catalog keys and rendering helpers pending. Safari advisory and single-start DOM stub checked in 0.18.4; real layout pending. Coverage Canvas fixture comparison in Chromium passed; full browser E2E pending. Standalone metadata checked; actual iOS acceptance pending. v0.26.0 scoped cache/CI changes reviewed; see STATE for current evidence and unverified runtime."
         },
         {
             "subsystem": "Tests and CI",
-            "owner": "docs/validation.md",
+            "owner": "docs/repocontext/components/validation.md",
             "paths": [
                 ".github/workflows/deploy.yml",
                 ".github/workflows/test.yml",
                 "tests/Dockerfile.browser",
                 "tests/Dockerfile.fast",
-                "tests/README.md",
                 "tests/audit-compare.py",
                 "tests/benchmark-startup.mjs",
                 "tests/benchmark.mjs",
+                "tests/binary-cache.cjs",
                 "tests/browser.py",
                 "tests/build-fixture.py",
                 "tests/check-source.py",
@@ -540,37 +575,34 @@
                 "tests/walking-property.mjs"
             ],
             "status": "partial",
-            "notes": "Fast suite executed; cache and evidence regressions reviewed. Full browser acceptance and complete fixture audit pending. Production-wave and private access policy regressions executed in 0.18.2. Direct client-flow tests and prior direct-round evidence comparison passed. v0.19.1 Docker dispatch and CI inspected; inner fast tests and mocked CLI passed; real Docker build unverified. v0.25.0 final-round baseline trace regression passed."
+            "notes": "Fast suite executed; cache and evidence regressions reviewed. Full browser acceptance and complete fixture audit pending. Production-wave and private access policy regressions executed in 0.18.2. Direct client-flow tests and prior direct-round evidence comparison passed. v0.19.1 Docker dispatch and CI inspected; inner fast tests and mocked CLI passed; real Docker build unverified. v0.25.0 final-round baseline trace regression passed. Current fast runner and CI deploy sequence inspected; see STATE for current execution. v0.26.0 scoped cache/CI changes reviewed; see STATE for current evidence and unverified runtime. User CI logs show Window enumeration instability on cold and warm passes. Functional cache gate now blocks binary HTTP and requires verified Worker hits after reload. Real rerun pending; see STATE. Native macOS WebKit restart acceptance job added; control-flow replay and fast suite passed; real runner pending."
         },
         {
             "subsystem": "Repository instructions and public docs",
-            "owner": "docs/architecture.md",
+            "owner": "docs/repocontext/components/architecture.md",
             "paths": [
                 ".gitignore",
                 "AGENTS.md",
-                "README.md",
-                "docs/architecture.md",
-                "docs/binary-format.md",
-                "docs/graph-model.md",
-                "docs/rendering.md",
-                "docs/routing.md",
-                "docs/validation.md"
+                "README.md"
             ],
             "status": "partial",
-            "notes": "All six existing contracts and AGENTS read; README headings reviewed, full unique requirements cross-check pending."
+            "notes": "AGENTS and README rebuilt; source-only release boundary inspected. Existing owner requirements retained. v0.26.0 scoped cache/CI changes reviewed; see STATE for current evidence and unverified runtime."
         },
         {
             "subsystem": "License and icons",
-            "owner": "docs/architecture.md",
+            "owner": "docs/repocontext/components/architecture.md",
             "paths": [
                 "LICENSE",
+                "assets/app-icon-192.png",
+                "assets/app-icon-512.png",
                 "assets/apple-touch-icon.png",
                 "assets/favicon-32.png",
                 "assets/favicon.ico",
                 "assets/favicon.svg"
             ],
             "status": "excluded",
-            "notes": "Static artwork and license contents excluded from semantic code review; preserve unchanged in source. Asset publication interface belongs to binary contract."
+            "notes": "Static artwork and license excluded from semantic review; existing SVG reused for app icons. Asset publication belongs to binary contract."
         }
-    ]
+    ],
+    "freshness_status": "snapshot_only_partial_semantic_review"
 }

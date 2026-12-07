@@ -105,8 +105,16 @@ The browser suite downloads the pinned real libraries, serves the generated
 site over HTTP and exercises real Chromium, Workers, ES modules, Leaflet and
 MapLibre. A local GeoJSON basemap fixture avoids dependence on the live tile
 service. Browser logs, screenshots and HTML on failure go to `tests/.artifacts/`.
-GitHub Actions runs both suites on push, PR and before a release deployment.
-The release additionally validates and decodes the actual staged dataset.
+GitHub Actions runs both Linux suites and the native macOS WebKit job on
+push, PR and before a release deployment.
+The release builds from source, then validates and decodes the actual staged dataset.
+WebKit cache smoke exercises both real Workers twice over loopback HTTP;
+the cold pass verifies one download and successful verified decode per resource.
+The warm pass requires actual Worker cache hits (including gzip SHA-256
+verification) and successful decode after browser restart, with binary HTTP downloads
+blocked at the server and no additional binary requests.
+Chromium E2E also checks both cache hits on reload. These are CI tests, not
+physical iOS acceptance.
 
 ## Reproducibility
 
@@ -176,7 +184,7 @@ This measures gzip decode, CSR construction and walking-grid initialization
 with two warmups and ten measured runs. It excludes HTTP, browser scheduling,
 map tiles and actual paint. Do not treat these CPU timings as browser E2E.
 
-See [build operations](repocontext/components/build-operations.md) for exact
+See [build operations](build-operations.md) for exact
 cache keys and operational caveats. `tests/test_cache_contract.py` exercises
 content changes with identical file stamps, graph weights/directions/hints,
 corrupt cache and PBF outputs, and facility evidence and entrance conflicts.
@@ -203,6 +211,13 @@ fixed data names, byte-identical modules and entry, no asset version queries,
 recursive HTTP import resolution under a subpath, refresh byte preservation,
 source/manifest validation and corruption rejection. Vendor files are
 substituted only for offline tests. Browser and full OSM acceptance remain open.
+
+Home Screen installation: check the manifest, relative launch URL, icons and
+HTML metadata in the publication fixture and verify that a missing manifest
+or invalid launch configuration is rejected. Manual iPhone acceptance: install
+from Safari, launch from the Home Screen, check absence of browser chrome,
+portrait/landscape safe areas, light/dark theme, geolocation and routing.
+The automated fixture does not establish physical iOS acceptance.
 
 ## Client boundary regression (0.19.0)
 
@@ -287,3 +302,52 @@ median of 18.48 ms before and 12.94 ms after (10 measured runs per version,
 4 warmups, alternating order, callbacks recorded). This is not a Moscow or
 browser speed measurement; compare the same origin and settings in the
 production profile. No data rebuild is required.
+
+## Test execution environment and artifacts
+
+`tests/Dockerfile.fast` installs Python, Node.js 22 and pyosmium 4.x. The
+fast runner mounts the project read-only and uses a temporary fixture with
+substituted vendor assets. `tests/Dockerfile.browser` uses real pinned libraries
+and a local HTTP server with a deterministic GeoJSON basemap. Browser logs
+and failures are written to `tests/.artifacts/`. Neither fixture needs the
+full regional PBF. The OSM parser fixture needs pyosmium; obstacle tests
+are independent. No timing gate is enabled by default.
+
+See `tests/fast.sh` for the actual inner test commands, `tests/run.sh` for
+Docker dispatch, and `.github/workflows/test.yml` for CI.
+
+## 0.26.0 binary cache and source-only release
+
+`tests/binary-cache.cjs` runs the production cache loader with Node Web Crypto,
+Response and mocked Cache Storage/fetch: cache miss/hit, delayed commit,
+independent replacement, bounded slots, incorrect deployment, corruption,
+transparent raw HTTP body and unavailable/quota-denied storage. The publication
+fixture verifies identity regeneration on refresh, rejection of wrong config
+hash, CI metadata fields and all final SHA256SUMS entries. See STATE for actual
+execution; the full GitHub Actions run and WebKit tests were not run locally.
+
+### WebKit persistent profile regression
+
+Required for this change: run WebKit cache acceptance as a separate mandatory
+macOS 26 ARM64 job, with native Playwright Python 1.62.0 and its matching
+WebKit browser. Keep Chromium E2E and the fast suite on Ubuntu/Docker; release
+publication depends on all three jobs through the reusable test workflow.
+Use `python tests/browser.py --engine webkit --artifacts tests/.artifacts`
+with the repository root on PYTHONPATH. No real iPhone is emulated by this
+cache-only test. A physical installed PWA check remains separate.
+
+Use a fresh disk-backed profile and a single loopback HTTP origin. On the
+cold pass require exactly one hash-qualified request per binary, nonempty
+verified decoded data and no cache hits. Close the entire persistent context
+(which closes its browser), block binary GETs with HTTP 503, and launch a new
+WebKit browser using the same profile and origin. Require READING CACHE from
+both fresh Workers, nonempty decoded data and no new binary HTTP requests.
+READING CACHE is emitted only after cache.match, header and compressed
+SHA-256 checks in the production Worker. Do not query Window cache.keys:
+user CI logs showed inconsistent enumeration on both cold and warm passes.
+Log both passes and browser console, including cache read/write warnings.
+Real cache failure, unexpected download, corrupt data or decode failure must
+fail; no retry or skip. A pass establishes reuse across browser processes on
+macOS, not immunity to eviction or actual iOS PWA persistence.
+Playwright #41618 / #41701 motivated the disk-backed profile and 1.62 upgrade;
+root cause of earlier Linux enumeration failures remains unknown.

@@ -1,6 +1,6 @@
 # Compiler operation and cache lifecycle
 
-Observed v0.25.0 baseline. CLI contract owner; graph semantics, wire format and
+Observed v0.26.0 release workflow; compiler baseline retained. CLI contract owner; graph semantics, wire format and
 validation remain in the linked canonical documents.
 
 ## CLI interface
@@ -60,7 +60,7 @@ source signature. Implementation anchors: `cli.py#main`, `osm_sources.py#build_c
 1. Normalize and clip (graph owner), build index, attach walking graph; validate
    node/edge/terminal invariants before diagnostics/transfers. Empty graph fails.
 1. Audit, pack, publish; write full-build manifest after site manifest.
-   See [binary](../../binary-format.md) and [validation](../../validation.md).
+   See [binary](binary-format.md) and [validation](validation.md).
 
 ## Intermediate identity (required contract for 0.18.1)
 
@@ -89,12 +89,12 @@ remain reusable. See `tests/test_cache_contract.py`.
 `publication.py#stage_publication` derives an exact allowlist from current
 source and config, verifies the application version, safe nonempty files and
 JSON syntax, rejects unexpected manifest paths and existing stage directory.
-No publication hashes or source byte comparisons. Copy, add index.html alias
+Binary resource hashes are checked; no general source byte comparison. Copy, add index.html alias
 if needed; remove incomplete stage on error. Formatting text is allowed.
-GitHub release/workflow_dispatch calls test workflow first, then stages committed
-site, decodes graph+geometry and uploads attempt-specific artifact; deploy job
+GitHub release/workflow_dispatch calls test workflow first, then builds from clean source,
+stages site, decodes graph+geometry and uploads attempt-specific artifact; deploy job
 polls REST metadata up to 24 x 5 s and fails if ID does not match. Prereleases
-are excluded. This is not an OSM build workflow.
+are excluded.
 
 Library distribution: `vendor.py#PACKAGES` pins Leaflet 1.9.4, MapLibre GL 4.7.1,
 MapLibre Leaflet 0.0.22. Fetch timeout 60 s, max downloaded archive 64 MiB;
@@ -108,3 +108,27 @@ edge and real mapped connectivity. Tests: `tests/test_model.py#test_clean_build_
 `#test_source_hash_changes_with_content`, `#test_vendor_integrity`,
 `tests/test_osm_parser.py`, `tests/audit-compare.py`. Full Moscow and live
 browser behavior remain unverified by this documentation pass.
+
+## Source-only checkout and release boundary
+
+Required for this delivery: omit generated `site/`, `build/`, bytecode,
+and test artifacts; retain original inputs, source assets and test fixtures.
+Required v0.26.0: `.github/workflows/deploy.yml` checks out the selected ref,
+rejects tracked build/site output, runs required tests, installs pinned direct
+Python build dependency, downloads OSM/MKAD and builds using the local CLI.
+Stage and decode before upload. Publish build provenance, CI identity and
+SHA256SUMS in the Pages artifact, and retain diagnostics as a CI artifact.
+Do not commit generated files or use a generated gh-pages branch. Pages source
+must be GitHub Actions; environment rules must allow the release ref.
+No external snapshot pinning or claim of bit-for-bit reproducibility. Record
+actual input digests and resource usage; full production build is a CI gate.
+`release_metadata.py#write_release_metadata` copies the build manifest and report,
+records `GITHUB_SHA`, repository, ref, run URL and attempt from the CI environment,
+and emits `SHA256SUMS` for the final stage except the checksum list itself.
+These extra CI-only files are added after the validated site allowlist is staged.
+`requirements-build.txt` and `tests/Dockerfile.fast` pin osmium 4.2.0;
+transitive packages and runner image are not fully locked.
+
+`--refresh-web-assets` cannot bootstrap a missing site; it needs the existing
+network, geometry and config. Full build from source requires OSM inputs and
+pinned vendor downloads unless valid caches are supplied.

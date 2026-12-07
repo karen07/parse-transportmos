@@ -17,7 +17,7 @@ except ImportError:
 OsmiumSimpleHandler = osmium.SimpleHandler if osmium is not None else object
 
 
-PROJECT_VERSION = "0.25.0"
+PROJECT_VERSION = "0.26.0"
 
 
 def cache_implementation():

@@ -130,6 +130,12 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
     ) {
         throw new Error('Inconsistent site assets; reload the page');
     }
+    // Installed web apps may qualify for persistent storage. Never block startup.
+    if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) {
+        Promise.resolve()
+            .then(() => navigator.storage?.persist?.())
+            .catch(() => {});
+    }
     // Library scripts and large compressed network payload load concurrently.
     const [data, , mapStyles] = await Promise.all([
         loadTransportData(transportConfig),
@@ -176,6 +182,7 @@ const ROUTE_LINE_OPACITIES = [0.72, 0.38, 0.26];
                 worker.postMessage({
                     url: new URL(transportConfig.geometry_file, document.baseURI).href,
                     geometryOnly: true,
+                    identity: transportConfig.geometry_identity,
                 });
             }),
         install: (payload) => routeGeometry.installGeometry(payload, data.geometry_id),

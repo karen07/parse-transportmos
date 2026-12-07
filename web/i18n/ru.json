@@ -125,6 +125,8 @@
         "bootUnpacking": "Распаковка gzip (в Web Worker)...",
         "bootTransferring": "Передача бинарных буферов графа на карту...",
         "bootWaitingTiles": "Ожидание отображения векторных тайлов...",
+        "bootReadingCache": "ЧТЕНИЕ КЕША",
+        "bootCachedGraph": "Используем локальную копию транспортного графа...",
         "bootStartingDownload": "Начало загрузки...",
         "bootPreviewDetail": "Предпросмотр загрузки / транспортные данные не запрашиваются",
         "phasePreparing": "Подготовка",
