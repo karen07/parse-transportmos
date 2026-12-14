@@ -1,0 +1,116 @@
+name: Deploy website
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+jobs:
+  tests:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    uses: ./.github/workflows/test.yml
+    permissions:
+      contents: read
+  prepare:
+    name: Build and verify website
+    needs: tests
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    outputs:
+      artifact_name: ${{ steps.artifact.outputs.name }}
+      artifact_id: ${{ steps.upload.outputs.artifact_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Require a source-only checkout
+        run: test -z "$(git ls-files -- site build)"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-build.txt
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6
+      - name: Download OSM and compile website
+        run: |
+          df -h .
+          free -h
+          mkdir -p build
+          /usr/bin/time -v python build-transport-map.py --report-json build/report.json
+          du -sh build site
+      - name: Validate and stage website
+        run: python3 -m transport_map.publication site "$RUNNER_TEMP/pages-site"
+      - name: Decode published network and geometry
+        run: node --experimental-default-type=module tests/validate-site.cjs "$RUNNER_TEMP/pages-site"
+      - name: Record release provenance
+        run: python -m transport_map.release_metadata build "$RUNNER_TEMP/pages-site"
+      - name: Upload build diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-diagnostics-${{ github.run_attempt }}
+          path: |
+            build/build-manifest.json
+            build/report.json
+            ${{ runner.temp }}/pages-site/build-info.json
+            ${{ runner.temp }}/pages-site/SHA256SUMS
+          if-no-files-found: error
+      - name: Set artifact name
+        id: artifact
+        run: echo "name=github-pages-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - name: Upload website
+        id: upload
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/pages-site/
+          name: ${{ steps.artifact.outputs.name }}
+          retention-days: 7
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Wait for artifact metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.prepare.outputs.artifact_id }}
+          ARTIFACT_NAME: ${{ needs.prepare.outputs.artifact_name }}
+        run: |
+          test -n "$ARTIFACT_ID"
+          test -n "$ARTIFACT_NAME"
+          for attempt in $(seq 1 24); do
+            result=$(gh api --method GET \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              -f name="$ARTIFACT_NAME" \
+              --jq '.artifacts[] | select(.expired == false) | .id' || true)
+            if [ "$result" = "$ARTIFACT_ID" ]; then
+              echo "Artifact $ARTIFACT_NAME ($ARTIFACT_ID) is visible"
+              exit 0
+            fi
+            echo "Waiting for artifact metadata ($attempt/24)"
+            sleep 5
+          done
+          echo "::error::Uploaded artifact did not become visible via the REST API"
+          exit 1
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.prepare.outputs.artifact_name }}

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="transport-map-test">
+  <node id="1" lat="55.7500" lon="37.6000"><tag k="highway" v="bus_stop"/></node>
+  <node id="2" lat="55.7500" lon="37.6010"><tag k="highway" v="bus_stop"/></node>
+  <node id="3" lat="55.7498" lon="37.6005"/>
+  <node id="4" lat="55.7502" lon="37.6005"/>
+  <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="residential"/></way>
+  <way id="11"><nd ref="3"/><nd ref="4"/><tag k="barrier" v="fence"/></way>
+  <relation id="20">
+    <member type="node" ref="1" role="stop"/>
+    <member type="node" ref="2" role="stop"/>
+    <member type="way" ref="10" role=""/>
+    <tag k="type" v="route"/><tag k="route" v="bus"/><tag k="ref" v="1"/>
+  </relation>
+  <relation id="21">
+    <member type="node" ref="2" role="stop"/>
+    <member type="node" ref="1" role="stop"/>
+    <member type="way" ref="10" role=""/>
+    <tag k="type" v="route"/><tag k="route" v="bus"/><tag k="ref" v="1"/>
+    <tag k="disused" v="yes"/>
+  </relation>
+  <relation id="22">
+    <member type="relation" ref="20" role=""/>
+    <member type="relation" ref="21" role=""/>
+    <tag k="type" v="route_master"/><tag k="route_master" v="bus"/>
+    <tag k="ref" v="1"/>
+  </relation>
+</osm>

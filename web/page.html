@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="ru" data-walk-speed="@@WALK_SPEED@@" data-languages="@@LANGUAGES@@">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="referrer" content="strict-origin" />
+        <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+        <meta name="application-version" content="@@VERSION@@" />
+        <title data-i18n="pageTitle">@@I18N:pageTitle@@</title>
+        <meta name="theme-color" content="#ffffff" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-title" content="Moscow Transport" />
+        <link rel="manifest" href="manifest.webmanifest" />
+        <script>
+            /* @@LANGUAGE_JS@@ */
+            /* @@BOOT_THEME_JS@@ */
+        </script>
+        <link rel="icon" type="image/x-icon" href="favicon.ico" />
+        <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+        <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg" />
+        <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+
+        <!-- First paint uses inline critical CSS and a local SVG. -->
+        <style>
+            /* @@BOOT_CSS@@ */
+        </style>
+        <!-- Noncritical app styles cannot block first paint of the loader. -->
+        <link rel="preload" as="style" href="vendor/leaflet/leaflet.css" data-activate-stylesheet />
+        <link
+            rel="preload"
+            as="style"
+            href="vendor/maplibre/maplibre-gl.css"
+            data-activate-stylesheet
+        />
+        <link rel="preload" as="style" href="@@PAGE_CSS@@" data-activate-stylesheet />
+        <noscript>
+            <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+            <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css" />
+            <link rel="stylesheet" href="@@PAGE_CSS@@" />
+        </noscript>
+        <meta name="transport-config" content="@@CONFIG_JSON@@" />
+    </head>
+
+    <body>
+        <input id="info-collapse" type="checkbox" checked aria-hidden="true" />
+
+        <div data-i18n-aria-label="mapAria" id="map" aria-label="@@I18N:mapAria@@"></div>
+        <div id="boot-overlay" role="status" aria-live="polite" aria-atomic="true">
+            <div id="boot-card">
+                <div class="boot-toolbar">
+                    <div
+                        data-language-switch
+                        role="group"
+                        data-i18n-aria-label="language"
+                        aria-label="@@I18N:language@@"
+                    >
+                        <button type="button" lang="ru" data-lang="ru" aria-pressed="true">
+                            RU
+                        </button>
+                        <button type="button" lang="en" data-lang="en" aria-pressed="false">
+                            EN
+                        </button>
+                    </div>
+                    <div
+                        data-boot-theme-switch
+                        role="group"
+                        data-i18n-aria-label="bootTheme"
+                        aria-label="@@I18N:bootTheme@@"
+                    >
+                        <button
+                            type="button"
+                            data-theme-value="light"
+                            aria-pressed="true"
+                            data-i18n="bootThemeLight"
+                        >
+                            @@I18N:bootThemeLight@@
+                        </button>
+                        <button
+                            type="button"
+                            data-theme-value="dark"
+                            aria-pressed="false"
+                            data-i18n="bootThemeDark"
+                        >
+                            @@I18N:bootThemeDark@@
+                        </button>
+                    </div>
+                    <button type="button" id="boot-preview-toggle" data-i18n="bootStay" hidden>
+                        @@I18N:bootStay@@
+                    </button>
+                </div>
+                <div data-i18n="bootEyebrow" class="boot-eyebrow">@@I18N:bootEyebrow@@</div>
+                <h1 data-i18n="bootTitle">@@I18N:bootTitle@@<span class="boot-blink">_</span></h1>
+                <p id="boot-browser-warning" data-i18n="bootBrowserWarning" hidden>
+                    @@I18N:bootBrowserWarning@@
+                </p>
+                <div class="boot-network-space">
+                    <div id="boot-network-shell" aria-hidden="true">
+                        <img
+                            id="boot-roads"
+                            src="moscow-major-roads.svg"
+                            alt=""
+                            fetchpriority="high"
+                        />
+                        <canvas id="boot-network" width="900" height="600"></canvas>
+                        <div class="boot-network-caption">
+                            <span data-i18n="majorRoads">
+                                @@I18N:majorRoads@@
+                                <a
+                                    data-i18n="osmContributors"
+                                    href="https://www.openstreetmap.org/copyright"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    @@I18N:osmContributors@@
+                                </a>
+                            </span>
+                            <span data-i18n="networkActive" class="boot-network-live">
+                                @@I18N:networkActive@@
+                            </span>
+                        </div>
+                    </div>
+                </div>
+                <div data-i18n="initializing" id="boot-stage">@@I18N:initializing@@</div>
+                <div class="boot-progress-line">
+                    <div
+                        data-i18n-aria-label="loadingProgress"
+                        id="boot-meter"
+                        class="boot-meter is-indeterminate"
+                        role="progressbar"
+                        aria-label="@@I18N:loadingProgress@@"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                    >
+                        <span id="boot-meter-fill"></span>
+                    </div>
+                    <b id="boot-percent" hidden></b>
+                </div>
+                <div data-i18n="connecting" id="boot-details">@@I18N:connecting@@</div>
+                <div id="boot-error" hidden>
+                    <p id="boot-error-message"></p>
+                    <button data-i18n="reload" type="button" id="boot-retry">
+                        @@I18N:reload@@
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <aside data-i18n-aria-label="controlsAria" id="info" aria-label="@@I18N:controlsAria@@">
+            <label
+                data-i18n-aria-label="expandAria"
+                id="info-handle"
+                for="info-collapse"
+                aria-label="@@I18N:expandAria@@"
+            >
+                <span id="info-handle-left">
+                    <span data-i18n="reachabilityTitle" id="info-handle-title">
+                        @@I18N:reachabilityTitle@@
+                    </span>
+                    <span data-i18n="expandHint" id="info-handle-hint"> @@I18N:expandHint@@ </span>
+                </span>
+                <span id="info-arrow" aria-hidden="true">
+                    <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    >
+                        <path d="m6 15 6-6 6 6"></path>
+                    </svg>
+                </span>
+            </label>
+
+            <div id="info-content">
+                <div class="info-intro">
+                    <div class="info-heading-row">
+                        <div data-i18n="reachabilityTitle" id="info-title">
+                            @@I18N:reachabilityTitle@@
+                        </div>
+                        <button
+                            data-i18n-title="resetTitle"
+                            data-i18n-aria-label="resetAria"
+                            id="reset-origin"
+                            type="button"
+                            title="@@I18N:resetTitle@@"
+                            aria-label="@@I18N:resetAria@@"
+                            disabled
+                        >
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <circle cx="12" cy="12" r="9"></circle>
+                                <path d="M9 9l6 6m0-6-6 6"></path>
+                            </svg>
+                            <span data-i18n="reset">@@I18N:reset@@</span>
+                        </button>
+                    </div>
+                    <div data-i18n="instructions" class="info-row">@@I18N:instructions@@</div>
+                    <div class="language-control">
+                        <span data-i18n="language">@@I18N:language@@</span>
+                        <div
+                            data-language-switch
+                            role="group"
+                            data-i18n-aria-label="language"
+                            aria-label="@@I18N:language@@"
+                        >
+                            <button type="button" lang="ru" data-lang="ru" aria-pressed="true">
+                                RU
+                            </button>
+                            <button type="button" lang="en" data-lang="en" aria-pressed="false">
+                                EN
+                            </button>
+                        </div>
+                    </div>
+                    <div class="language-control">
+                        <span data-i18n="bootTheme">@@I18N:bootTheme@@</span>
+                        <div
+                            data-boot-theme-switch
+                            role="group"
+                            data-i18n-aria-label="bootTheme"
+                            aria-label="@@I18N:bootTheme@@"
+                        >
+                            <button
+                                type="button"
+                                data-theme-value="light"
+                                aria-pressed="true"
+                                data-i18n="bootThemeLight"
+                            >
+                                @@I18N:bootThemeLight@@
+                            </button>
+                            <button
+                                type="button"
+                                data-theme-value="dark"
+                                aria-pressed="false"
+                                data-i18n="bootThemeDark"
+                            >
+                                @@I18N:bootThemeDark@@
+                            </button>
+                        </div>
+                    </div>
+                    <div class="project-version">v@@VERSION@@</div>
+                    <div data-i18n="ready" id="timing-status" role="status">@@I18N:ready@@</div>
+                </div>
+
+                <div class="control" id="transport-modes">
+                    <div class="control-label">
+                        <span data-i18n="modeHeading" id="transport-modes-heading">
+                            @@I18N:modeHeading@@
+                        </span>
+                    </div>
+                    <div
+                        data-i18n-aria-label="modeHeading"
+                        class="mode-grid"
+                        role="group"
+                        aria-label="@@I18N:modeHeading@@"
+                    >
+                        <label
+                            data-i18n-title="speedBus"
+                            class="mode-option"
+                            title="@@I18N:speedBus@@"
+                        >
+                            <input class="mode-input" type="checkbox" value="bus" checked />
+                            <span class="mode-pill">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <rect x="4" y="3" width="16" height="16" rx="3" />
+                                    <path d="M4 11h16" />
+                                    <path d="M8 19v2m8-2v2" />
+                                    <path d="M8 15h.01" />
+                                    <path d="M16 15h.01" />
+                                    <path d="M8 7h8" />
+                                </svg>
+                                <span data-i18n="bus" data-mode-name="bus"> @@I18N:bus@@ </span>
+                            </span>
+                        </label>
+                        <label
+                            data-i18n-title="speedTram"
+                            class="mode-option"
+                            title="@@I18N:speedTram@@"
+                        >
+                            <input class="mode-input" type="checkbox" value="tram" checked />
+                            <span class="mode-pill">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <rect x="5" y="5" width="14" height="14" rx="3" />
+                                    <path d="M5 12h14" />
+                                    <path d="M9 5V2m6 3V2" />
+                                    <path d="M8 22l3-3m5 3-3-3" />
+                                    <path d="M8 15h.01" />
+                                    <path d="M16 15h.01" />
+                                </svg>
+                                <span data-i18n="tram" data-mode-name="tram"> @@I18N:tram@@ </span>
+                            </span>
+                        </label>
+                        <label
+                            data-i18n-title="speedTrolleybus"
+                            class="mode-option"
+                            title="@@I18N:speedTrolleybus@@"
+                        >
+                            <input class="mode-input" type="checkbox" value="trolleybus" checked />
+                            <span class="mode-pill">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <rect x="4" y="6" width="16" height="13" rx="3" />
+                                    <path d="M4 13h16" />
+                                    <path d="M8 6l-2-4m9 4 3-4" />
+                                    <path d="M7 19v2m10-2v2" />
+                                    <path d="M8 16h.01" />
+                                    <path d="M16 16h.01" />
+                                </svg>
+                                <span data-i18n="trolleybus" data-mode-name="trolleybus">
+                                    @@I18N:trolleybus@@
+                                </span>
+                            </span>
+                        </label>
+                        <label
+                            data-i18n-title="speedMetro"
+                            class="mode-option"
+                            title="@@I18N:speedMetro@@"
+                        >
+                            <input class="mode-input" type="checkbox" value="metro" />
+                            <span class="mode-pill">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M4 20V5l8 10 8-10v15M2 21h20" />
+                                </svg>
+                                <span data-i18n="metro" data-mode-name="metro">
+                                    @@I18N:metro@@
+                                </span>
+                            </span>
+                        </label>
+                        <label
+                            data-i18n-title="speedMcc"
+                            class="mode-option"
+                            title="@@I18N:speedMcc@@"
+                        >
+                            <input class="mode-input" type="checkbox" value="mcc" />
+                            <span class="mode-pill">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <rect x="4" y="4" width="16" height="15" rx="4" />
+                                    <path d="M4 12h16" />
+                                    <path d="M8 19l-2 3m10-3 2 3" />
+                                    <path d="M8 8h8" />
+                                    <path d="M8 15h.01" />
+                                    <path d="M16 15h.01" />
+                                    <circle cx="12" cy="12" r="8" stroke-dasharray="2 6" />
+                                </svg>
+                                <span data-i18n="mcc" data-mode-name="mcc"> @@I18N:mcc@@ </span>
+                            </span>
+                        </label>
+                        <label
+                            data-i18n-title="railHint"
+                            class="mode-option"
+                            title="@@I18N:railHint@@"
+                        >
+                            <input class="mode-input" type="checkbox" value="rail" />
+                            <span class="mode-pill">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <rect x="4" y="4" width="16" height="15" rx="4" />
+                                    <path d="M4 12h16M7 7h10M8 19l-2 3m10-3 2 3" />
+                                    <path d="M8 15h.01M16 15h.01" />
+                                </svg>
+                                <span data-i18n="rail" data-mode-name="rail"> @@I18N:rail@@ </span>
+                            </span>
+                        </label>
+                    </div>
+                    <div data-i18n="modeHint" class="mode-hint" id="transport-modes-hint">
+                        @@I18N:modeHint@@
+                    </div>
+                </div>
+
+                <div class="control">
+                    <div class="control-label">
+                        <label data-i18n="maxWalk" for="walk-time"> @@I18N:maxWalk@@ </label>
+                        <b id="walk-time-value"></b>
+                    </div>
+                    <input
+                        id="walk-time"
+                        type="range"
+                        min="1"
+                        max="15"
+                        step="1"
+                        value="@@INITIAL_WALK_MINUTES@@"
+                    />
+                    <div class="range-scale range-scale-walk">
+                        <span data-i18n="min1">@@I18N:min1@@</span>
+                        <span>5</span>
+                        <span>10</span>
+                        <span data-i18n="min15">@@I18N:min15@@</span>
+                    </div>
+                </div>
+
+                <div class="control">
+                    <div class="control-label">
+                        <label data-i18n="transfers" id="transfer-label" for="transfer-count">
+                            @@I18N:transfers@@
+                        </label>
+                        <b data-i18n="noTransfers" id="transfer-mode-value">
+                            @@I18N:noTransfers@@
+                        </b>
+                    </div>
+                    <input
+                        data-i18n-aria-label="transferAria"
+                        id="transfer-count"
+                        type="range"
+                        min="0"
+                        max="2"
+                        step="1"
+                        value="0"
+                        aria-label="@@I18N:transferAria@@"
+                    />
+                    <div class="range-scale range-scale-transfer">
+                        <span>0</span>
+                        <span>1</span>
+                        <span>2</span>
+                    </div>
+                </div>
+
+                <div class="control">
+                    <div class="control-label">
+                        <label data-i18n="travelLimit" for="travel-time-limit">
+                            @@I18N:travelLimit@@
+                        </label>
+                        <b data-i18n="min60" id="travel-time-limit-value"> @@I18N:min60@@ </b>
+                    </div>
+                    <input
+                        data-i18n-aria-label="timeAria"
+                        id="travel-time-limit"
+                        type="range"
+                        min="0"
+                        max="185"
+                        step="5"
+                        value="60"
+                        aria-label="@@I18N:timeAria@@"
+                    />
+                    <div class="range-scale range-scale-time">
+                        <span>0</span>
+                        <span>60</span>
+                        <span>120</span>
+                        <span data-i18n="noLimit">@@I18N:noLimit@@</span>
+                    </div>
+                </div>
+
+                <div class="control">
+                    <div class="control-label">
+                        <label data-i18n="opacity" for="circle-opacity"> @@I18N:opacity@@ </label>
+                        <b id="circle-opacity-value"></b>
+                    </div>
+                    <input
+                        id="circle-opacity"
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value="@@INITIAL_OPACITY@@"
+                    />
+                    <div class="range-scale range-scale-opacity">
+                        <span>0%</span>
+                        <span>50%</span>
+                        <span>100%</span>
+                    </div>
+                </div>
+
+                <div data-i18n="walkNote" class="note">@@I18N:walkNote@@</div>
+
+                <div id="analysis-summary">
+                    <div data-i18n="reachability" class="analysis-title">@@I18N:reachability@@</div>
+
+                    <div class="info-row">
+                        <span data-i18n="nearbyStops"> @@I18N:nearbyStops@@ </span>
+                        <b id="nearby-count">0</b>
+                    </div>
+
+                    <div class="info-row">
+                        <span data-i18n="directRoutes"> @@I18N:directRoutes@@ </span>
+                        <b id="direct-route-count">0</b>
+                    </div>
+
+                    <div class="info-row">
+                        <span data-i18n="withoutTransfers"> @@I18N:withoutTransfers@@ </span>
+                        <span data-i18n="stopsShort" class="analysis-value">
+                            <b id="direct-stop-count">0</b> @@I18N:stopsShort@@
+                        </span>
+                    </div>
+
+                    <div class="info-row">
+                        <span data-i18n="oneTransferRoutes"> @@I18N:oneTransferRoutes@@ </span>
+                        <b id="transfer-route-count">0</b>
+                    </div>
+
+                    <div class="info-row">
+                        <span data-i18n="oneTransferOnly"> @@I18N:oneTransferOnly@@ </span>
+                        <span data-i18n="stopsShort" class="analysis-value">
+                            <b id="transfer-stop-count">0</b> @@I18N:stopsShort@@
+                        </span>
+                    </div>
+
+                    <div class="info-row">
+                        <span data-i18n="twoTransferRoutes"> @@I18N:twoTransferRoutes@@ </span>
+                        <b id="two-transfer-route-count">0</b>
+                    </div>
+
+                    <div class="info-row">
+                        <span data-i18n="twoTransferOnly"> @@I18N:twoTransferOnly@@ </span>
+                        <span data-i18n="stopsShort" class="analysis-value">
+                            <b id="two-transfer-stop-count">0</b> @@I18N:stopsShort@@
+                        </span>
+                    </div>
+
+                    <div id="routes"></div>
+                </div>
+
+                <div id="trip-panel" hidden>
+                    <div data-i18n="tripTitle" id="trip-title" class="trip-title">
+                        @@I18N:tripTitle@@
+                    </div>
+                    <button data-i18n="back" id="trip-back-top" type="button">@@I18N:back@@</button>
+                    <div id="trip-alternatives"></div>
+                    <div id="trip-steps"></div>
+                    <button data-i18n="back" id="trip-back" type="button">@@I18N:back@@</button>
+                </div>
+            </div>
+        </aside>
+
+        <div data-i18n-aria-label="legendAria" id="legend" aria-label="@@I18N:legendAria@@">
+            <div data-i18n="map" class="legend-title">@@I18N:map@@</div>
+            <div class="legend-row">
+                <span class="legend-origin" aria-hidden="true">x</span>
+                <span id="legend-origin-text"></span>
+            </div>
+            <div class="legend-row">
+                <span class="legend-coverage-direct" aria-hidden="true">x</span>
+                <span data-i18n="legendDirect">@@I18N:legendDirect@@</span>
+            </div>
+            <div class="legend-row">
+                <span class="legend-coverage-transfer" aria-hidden="true">x</span>
+                <span data-i18n="legendOne">@@I18N:legendOne@@</span>
+            </div>
+            <div class="legend-row">
+                <span class="legend-coverage-two-transfer" aria-hidden="true">x</span>
+                <span data-i18n="legendTwo">@@I18N:legendTwo@@</span>
+            </div>
+            <div class="legend-row">
+                <span class="legend-route" aria-hidden="true">x</span>
+                <span data-i18n="legendRoutes">@@I18N:legendRoutes@@</span>
+            </div>
+        </div>
+
+        <script src="i18n.js" defer></script>
+        <script src="boot-loader.js" data-map-script="@@PAGE_JS@@" defer></script>
+    </body>
+</html>
